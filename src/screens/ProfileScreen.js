@@ -1,0 +1,324 @@
+// src/screens/ProfileScreen.js
+import React, { useMemo, useState, useEffect } from "react";
+import {
+  View,
+  Text,
+  StyleSheet,
+  TouchableOpacity,
+  ScrollView,
+  Alert,
+  Platform,
+} from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import DateTimePicker, { DateTimePickerAndroid } from "@react-native-community/datetimepicker";
+import BottomNavigation from "../component/BottomNavigation";
+import BubbleSwitch from "../component/BubbleSwitch";
+import { useTheme } from "../theme/ThemeProvider";
+import { useNavigation } from "@react-navigation/native";
+import {
+  enableDailyReminder,
+  cancelAllReminders,
+  getReminderEnabled,
+  getReminderTime,
+} from "../utils/reminder";
+
+function Segmented3({ value, onChange }) {
+  const options = ["week", "month"];
+  return (
+    <View style={stylesStatic.segmentWrap}>
+      {options.map((opt) => {
+        const active = value === opt;
+        return (
+          <TouchableOpacity
+            key={opt}
+            onPress={() => onChange(opt)}
+            activeOpacity={0.8}
+            style={[stylesStatic.segmentBtn, active && stylesStatic.segmentBtnActive]}
+          >
+            <Text style={[stylesStatic.segmentText, active && stylesStatic.segmentTextActive]}>
+              {opt}
+            </Text>
+          </TouchableOpacity>
+        );
+      })}
+    </View>
+  );
+}
+
+export default function ProfileScreen() {
+  const navigation = useNavigation();
+  const insets = useSafeAreaInsets();
+  const [navH, setNavH] = useState(0);
+  const padBottom = insets.bottom + navH + 24;
+
+  const [period, setPeriod] = useState("month");
+  const [notify, setNotify] = useState(true);
+  const [loadingNotify, setLoadingNotify] = useState(false);
+
+  // เวลาแจ้งเตือน + ตัวเลือกเวลา
+  const [time, setTime] = useState({ hour: 21, minute: 0 });
+  const [showPicker, setShowPicker] = useState(false);
+  const pad = (n) => String(n).padStart(2, "0");
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const enabled = await getReminderEnabled();
+        setNotify(enabled);
+      } catch {}
+      try {
+        const t = await getReminderTime();
+        if (t?.hour != null && t?.minute != null) setTime(t);
+      } catch {}
+    })();
+  }, []);
+
+  // THEME
+  const { isDark, colors, darkEnabled, setDarkEnabled } = useTheme();
+  const t = useMemo(() => makeStyles(colors, isDark), [colors, isDark]);
+
+  // เลือกเวลาแล้วตั้งแจ้งเตือน (ถ้าเปิดอยู่)
+  const onPicked = async (date) => {
+    const h = date.getHours();
+    const m = date.getMinutes();
+    setTime({ hour: h, minute: m });
+    if (notify) {
+      await enableDailyReminder(h, m);
+      Alert.alert("ตั้งเวลาแจ้งเตือนแล้ว", `ทุกวัน ${pad(h)}:${pad(m)} น.`);
+    }
+  };
+
+  const openTimePicker = () => {
+    const value = new Date();
+    value.setHours(time.hour, time.minute, 0, 0);
+    if (Platform.OS === "android") {
+      DateTimePickerAndroid.open({
+        mode: "time",
+        is24Hour: true,
+        value,
+        onChange: (_, d) => d && onPicked(d),
+      });
+    } else {
+      setShowPicker(true);
+    }
+  };
+
+  return (
+    <View style={t.container}>
+      <Text style={[t.headText, { marginTop: insets.top + 35 }]}>My Account</Text>
+
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: padBottom }}>
+        <View style={t.whitebox}>
+          <Text style={t.headerTitle}>ตั้งค่าบัญชีผู้ใช้</Text>
+
+          <TouchableOpacity style={t.menuItem1} onPress={() => navigation.navigate("EditProfileScreen")}>
+            <Text style={t.menuText}>ข้อมูลส่วนตัว</Text>
+          </TouchableOpacity>
+
+          <View style={t.menuItemRow}>
+            <Text style={[t.menuText, t.rowLabel]}>ตั้งค่าเริ่มต้นปฏิทิน</Text>
+            <View style={t.rowRight}>
+              <Segmented3 value={period} onChange={setPeriod} />
+            </View>
+          </View>
+
+          <View style={t.menuItemRow}>
+            <Text style={[t.menuText, t.rowLabel]}>โหมดมืด</Text>
+            <View style={t.rowRight}>
+              <BubbleSwitch
+                width={48}
+                height={24}
+                value={darkEnabled}
+                onChange={(v) => setDarkEnabled(v)}
+              />
+            </View>
+          </View>
+
+          {/* สวิตช์การแจ้งเตือน */}
+          <View style={t.menuItemRow}>
+            <Text style={[t.menuText, t.rowLabel]}>การแจ้งเตือน</Text>
+            <View style={t.rowRight}>
+              <BubbleSwitch
+                width={48}
+                height={24}
+                value={notify}
+                disabled={loadingNotify}
+                onChange={async (v) => {
+                  try {
+                    setLoadingNotify(true);
+                    setNotify(v);
+                    if (v) {
+                      await enableDailyReminder(time.hour, time.minute);
+                      Alert.alert(
+                        "ตั้งแจ้งเตือนแล้ว",
+                        `ทุกวัน ${pad(time.hour)}:${pad(time.minute)} น.`
+                      );
+                    } else {
+                      await cancelAllReminders();
+                      Alert.alert("ปิดการแจ้งเตือนแล้ว");
+                    }
+                  } catch (e) {
+                    setNotify(!v);
+                    Alert.alert("ตั้งค่าล้มเหลว", e?.message ?? String(e));
+                  } finally {
+                    setLoadingNotify(false);
+                  }
+                }}
+              />
+            </View>
+          </View>
+
+          {/* แถวตั้งเวลาแจ้งเตือน */}
+          <View style={t.menuItemRow}>
+            <Text style={[t.menuText, t.rowLabel]}>เวลาแจ้งเตือน</Text>
+            <View style={t.rowRight}>
+              <TouchableOpacity onPress={openTimePicker} activeOpacity={0.8}>
+                <Text style={[t.menuText, { fontWeight: "700", color: "#FF5DA8" }]}>
+                  {pad(time.hour)}:{pad(time.minute)}
+                </Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+
+          {/* iOS time picker */}
+          {showPicker && Platform.OS === "ios" && (
+            <DateTimePicker
+              mode="time"
+              display="spinner"
+              is24Hour
+              value={new Date(0, 0, 0, time.hour, time.minute)}
+              onChange={(_, d) => {
+                if (d) onPicked(d);
+                setShowPicker(false);
+              }}
+            />
+          )}
+
+          <Text style={t.headerTitle}>แนะนำวิธีการใช้ "บันทึกบิล"</Text>
+
+          <TouchableOpacity style={t.menuItem1}>
+            <Text style={t.menuText}>วิธีการใช้งาน</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={t.menuItem1}>
+            <Text style={t.menuText}>คำถามที่พบบ่อย</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={t.menuItem1}>
+            <Text style={t.menuText}>การดูสรุปรายจ่าย</Text>
+          </TouchableOpacity>
+
+          <Text style={t.headerTitle}>ช่องทางการติดต่อ</Text>
+          <TouchableOpacity style={t.menuItem2}>
+            <Text style={t.menuText}>
+              สามารถติดต่อหรือสอบถามหากมีข้อสงสัยกับเราได้ที่ @BanTeukBill ได้เลย
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </ScrollView>
+
+      <View onLayout={(e) => setNavH(e.nativeEvent.layout.height)}>
+        <BottomNavigation />
+      </View>
+    </View>
+  );
+}
+
+/* ---------- สไตล์จากธีม ---------- */
+function makeStyles(colors, isDark) {
+  const rowBg = colors.inputBg;
+  const divider = colors.divider;
+
+  return StyleSheet.create({
+    container: { flex: 1, backgroundColor: colors.page },
+    headText: { alignSelf: "center", fontSize: 20, color: "#FFFFFF", fontWeight: "bold" },
+
+    whitebox: {
+      backgroundColor: colors.card,
+      borderTopLeftRadius: 50,
+      borderTopRightRadius: 50,
+      paddingTop: 16,
+      paddingBottom: 16,
+      marginTop: 30,
+      overflow: "hidden",
+      shadowColor: colors.shadow,
+      shadowOpacity: isDark ? 0.25 : 0.05,
+      shadowOffset: { width: 0, height: -3 },
+      shadowRadius: 5,
+      elevation: 2,
+      minHeight: "100%",
+    },
+
+    headerTitle: {
+      fontSize: 18,
+      color: colors.textDim,
+      fontWeight: "bold",
+      marginTop: 40,
+      marginBottom: 8,
+      paddingHorizontal: 16,
+    },
+
+    menuItemRow: {
+      backgroundColor: rowBg,
+      alignSelf: "stretch",
+      height: 44,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "space-between",
+      paddingHorizontal: 16,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: divider,
+      marginHorizontal: -16,
+    },
+
+    menuItem1: {
+      backgroundColor: rowBg,
+      alignSelf: "stretch",
+      height: 44,
+      justifyContent: "center",
+      paddingHorizontal: 16,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: divider,
+      marginHorizontal: -16,
+    },
+
+    menuItem2: {
+      backgroundColor: rowBg,
+      alignSelf: "stretch",
+      minHeight: 60,
+      flexDirection: "row",
+      alignItems: "center",
+      justifyContent: "flex-start",
+      paddingHorizontal: 16,
+      borderBottomWidth: StyleSheet.hairlineWidth,
+      borderBottomColor: divider,
+      marginHorizontal: -16,
+    },
+
+    menuText: {
+      fontSize: 16,
+      color: colors.textDim,
+      fontWeight: "400",
+      paddingHorizontal: 40,
+    },
+    rowLabel: { paddingHorizontal: 40, flex: 1 },
+    rowRight: { marginLeft: "auto", alignItems: "flex-end", paddingRight: 18 },
+  });
+}
+
+/* ---------- สไตล์คงที่ของ segmented ---------- */
+const stylesStatic = StyleSheet.create({
+  segmentWrap: {
+    flexDirection: "row",
+    backgroundColor: "#FFFFFF",
+    borderRadius: 16,
+    overflow: "hidden",
+    shadowColor: "#000",
+    shadowOpacity: 0.08,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 3,
+  },
+  segmentBtn: { width: 48, paddingVertical: 4, alignItems: "center", justifyContent: "center" },
+  segmentBtnActive: { backgroundColor: "#D7EFF5" },
+  segmentText: { fontSize: 12, color: "#666", fontWeight: "600" },
+  segmentTextActive: { color: "#2B6C73", fontWeight: "700" },
+});
