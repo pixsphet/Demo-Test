@@ -37,7 +37,7 @@ function Segmented3({ value, onChange }) {
             activeOpacity={0.8}
             style={[stylesStatic.segmentBtn, active && stylesStatic.segmentBtnActive]}
           >
-            <Text style={[stylesStatic.segmentText, active && stylesStatic.segmentTextActive]}>
+            <Text style={[stylesStatic.segmentText, active && stylesStatic.segmentTextActive, { textTransform: 'capitalize' }]}>
               {opt}
             </Text>
           </TouchableOpacity>
@@ -124,8 +124,8 @@ export default function ProfileScreen() {
   }, []);
 
   // THEME
-  const { isDark, colors, darkEnabled, setDarkEnabled } = useTheme();
-  const t = useMemo(() => makeStyles(colors, isDark), [colors, isDark]);
+  const { isDark, colors, darkEnabled, setDarkEnabled, textStyles } = useTheme();
+  const t = useMemo(() => makeStyles(colors, isDark, textStyles), [colors, isDark, textStyles]);
 
   const handlePeriodChange = async (val) => {
     setPeriod(val);
@@ -171,25 +171,25 @@ export default function ProfileScreen() {
 
   return (
     <View style={t.container}>
-      <Text style={[t.headText, { marginTop: insets.top + 35 }]}>My Account</Text>
+      <Text style={[t.headText, textStyles.h3, { marginTop: insets.top + 35 }]}>My Account</Text>
 
       <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: padBottom }}>
         <View style={t.whitebox}>
-          <Text style={t.headerTitle}>ตั้งค่าบัญชีผู้ใช้</Text>
+          <Text style={[t.headerTitle, textStyles.h5]}>ตั้งค่าบัญชีผู้ใช้</Text>
 
           <TouchableOpacity style={t.menuItem1} onPress={() => navigation.navigate("EditProfileScreen")}>
-            <Text style={t.menuText}>ข้อมูลส่วนตัว</Text>
+            <Text style={[t.menuText, textStyles.bodyMedium]}>ข้อมูลส่วนตัว</Text>
           </TouchableOpacity>
 
           <View style={t.menuItemRow}>
-            <Text style={[t.menuText, t.rowLabel]}>ตั้งค่าเริ่มต้นปฏิทิน</Text>
+            <Text style={[t.menuText, t.rowLabel, textStyles.bodyMedium]}>ตั้งค่าเริ่มต้นปฏิทิน</Text>
             <View style={t.rowRight}>
               <Segmented3 value={period} onChange={handlePeriodChange} />
             </View>
           </View>
 
           <View style={t.menuItemRow}>
-            <Text style={[t.menuText, t.rowLabel]}>โหมดมืด</Text>
+            <Text style={[t.menuText, t.rowLabel, textStyles.bodyMedium]}>โหมดมืด</Text>
             <View style={t.rowRight}>
               <BubbleSwitch
                 width={48}
@@ -202,7 +202,7 @@ export default function ProfileScreen() {
 
           {/* สวิตช์การแจ้งเตือน */}
           <View style={t.menuItemRow}>
-            <Text style={[t.menuText, t.rowLabel]}>การแจ้งเตือน</Text>
+            <Text style={[t.menuText, t.rowLabel, textStyles.bodyMedium]}>การแจ้งเตือน</Text>
             <View style={t.rowRight}>
               <BubbleSwitch
                 width={48}
@@ -236,10 +236,10 @@ export default function ProfileScreen() {
 
           {/* แถวตั้งเวลาแจ้งเตือน */}
           <View style={t.menuItemRow}>
-            <Text style={[t.menuText, t.rowLabel]}>เวลาแจ้งเตือน</Text>
+            <Text style={[t.menuText, t.rowLabel, textStyles.bodyMedium]}>เวลาแจ้งเตือน</Text>
             <View style={t.rowRight}>
               <TouchableOpacity onPress={openTimePicker} activeOpacity={0.8}>
-                <Text style={[t.menuText, { fontWeight: "700", color: "#FF5DA8" }]}>
+                <Text style={[textStyles.semibold, { color: colors.brand, fontSize: textStyles.bodyMedium.fontSize }]}>
                   {pad(time.hour)}:{pad(time.minute)}
                 </Text>
               </TouchableOpacity>
@@ -260,21 +260,21 @@ export default function ProfileScreen() {
             />
           )}
 
-          <Text style={t.headerTitle}>แนะนำวิธีการใช้ "บันทึกบิล"</Text>
+          <Text style={[t.headerTitle, textStyles.h5]}>แนะนำวิธีการใช้ "บันทึกบิล"</Text>
 
           <TouchableOpacity style={t.menuItem1}>
-            <Text style={t.menuText}>วิธีการใช้งาน</Text>
+            <Text style={[t.menuText, textStyles.bodyMedium]}>วิธีการใช้งาน</Text>
           </TouchableOpacity>
           <TouchableOpacity style={t.menuItem1}>
-            <Text style={t.menuText}>คำถามที่พบบ่อย</Text>
+            <Text style={[t.menuText, textStyles.bodyMedium]}>คำถามที่พบบ่อย</Text>
           </TouchableOpacity>
           <TouchableOpacity style={t.menuItem1}>
-            <Text style={t.menuText}>การดูสรุปรายจ่าย</Text>
+            <Text style={[t.menuText, textStyles.bodyMedium]}>การดูสรุปรายจ่าย</Text>
           </TouchableOpacity>
 
-          <Text style={t.headerTitle}>ช่องทางการติดต่อ</Text>
+          <Text style={[t.headerTitle, textStyles.h5]}>ช่องทางการติดต่อ</Text>
           <TouchableOpacity style={t.menuItem2}>
-            <Text style={t.menuText}>
+            <Text style={[t.menuText, textStyles.body, { lineHeight: textStyles.body.lineHeight * 1.2 }]}>
               สามารถติดต่อหรือสอบถามหากมีข้อสงสัยกับเราได้ที่ @BanTeukBill ได้เลย
             </Text>
           </TouchableOpacity>
@@ -289,13 +289,13 @@ export default function ProfileScreen() {
 }
 
 /* ---------- สไตล์จากธีม ---------- */
-function makeStyles(colors, isDark) {
+function makeStyles(colors, isDark, textStyles) {
   const rowBg = colors.inputBg;
   const divider = colors.divider;
 
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.page },
-    headText: { alignSelf: "center", fontSize: 20, color: "#FFFFFF", fontWeight: "bold" },
+    headText: { alignSelf: "center", color: "#FFFFFF" },
 
     whitebox: {
       backgroundColor: colors.card,
@@ -314,11 +314,9 @@ function makeStyles(colors, isDark) {
     },
 
     headerTitle: {
-      fontSize: 18,
       color: colors.textDim,
-      fontWeight: "bold",
       marginTop: 40,
-      marginBottom: 8,
+      marginBottom: 12,
       paddingHorizontal: 16,
     },
 
@@ -360,9 +358,7 @@ function makeStyles(colors, isDark) {
     },
 
     menuText: {
-      fontSize: 16,
-      color: colors.textDim,
-      fontWeight: "400",
+      color: colors.text,
       paddingHorizontal: 40,
     },
     rowLabel: { paddingHorizontal: 40, flex: 1 },
@@ -385,6 +381,6 @@ const stylesStatic = StyleSheet.create({
   },
   segmentBtn: { width: 48, paddingVertical: 4, alignItems: "center", justifyContent: "center" },
   segmentBtnActive: { backgroundColor: "#D7EFF5" },
-  segmentText: { fontSize: 12, color: "#666", fontWeight: "600" },
-  segmentTextActive: { color: "#2B6C73", fontWeight: "700" },
+  segmentText: { fontSize: 12, color: "#666", fontWeight: "600", letterSpacing: 0.5 },
+  segmentTextActive: { color: "#2B6C73", fontWeight: "700", letterSpacing: 0.5 },
 });

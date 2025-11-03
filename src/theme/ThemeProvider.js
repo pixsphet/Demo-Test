@@ -2,6 +2,7 @@
 import React, { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { DARK, BASE_LIGHT } from './colors';
+import * as Typography from './typography';
 
 const ThemeCtx = createContext(null);
 
@@ -48,6 +49,12 @@ export function ThemeProvider({ children }) {
   const value = useMemo(() => ({
     // อ่าน
     isDark, darkEnabled, colors, lightOverrides,
+    // Typography
+    typography: Typography,
+    fonts: Typography.FONTS,
+    fontSizes: Typography.FONT_SIZES,
+    fontWeights: Typography.FONT_WEIGHTS,
+    textStyles: Typography.TEXT_STYLES,
     // เขียน
     setDarkEnabled: setDark,
     updateLightColors,

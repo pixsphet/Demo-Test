@@ -48,6 +48,7 @@ export default function HomeScreen({ navigation }) {
   // Responsive
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const { textStyles } = useTheme();
   const headerVisualH = Math.round(width * HEADER_RATIO);
   const headerTotalH = headerVisualH + insets.top;
 
@@ -58,7 +59,7 @@ export default function HomeScreen({ navigation }) {
   const contentPadB = insets.bottom + navH + 120;
 
   const { colors, isDark } = useTheme();
-  const styles = useMemo(() => makeStyles(colors, isDark), [colors, isDark]);
+  const styles = useMemo(() => makeStyles(colors, isDark, textStyles), [colors, isDark, textStyles]);
 
   const db = getFirestore();
   const fbAuth = getAuth();
@@ -637,15 +638,14 @@ export default function HomeScreen({ navigation }) {
 }
 
 /* ---------- สไตล์จากธีม ---------- */
-function makeStyles(colors, isDark) {
+function makeStyles(colors, isDark, textStyles) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.page },
     header: { paddingHorizontal: 16, justifyContent: 'flex-start', backgroundColor: colors.page, position: 'relative' },
     titleRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: 0 },
     title: {
-      fontFamily: Platform.OS === 'ios' ? 'Avenir' : 'sans-serif-medium',
+      ...textStyles.bodyMedium,
       color: isDark ? colors.text : '#FFFFFF',
-      fontSize: 14,
       marginTop: 8,
       marginLeft: 40,
       flex: 1,
@@ -668,7 +668,7 @@ function makeStyles(colors, isDark) {
       overflow: 'hidden', justifyContent: 'center', alignItems: 'center',
     },
     iconImage: { width: 45, height: 45, borderRadius: 23, resizeMode: 'cover' },
-    textIcon: { fontSize: 18, fontWeight: 'bold', color: colors.text },
+    textIcon: { ...textStyles.bold, fontSize: textStyles.bold.fontSize, color: colors.text },
     whitebox: {
       backgroundColor: colors.card,
       borderTopLeftRadius: 50, borderTopRightRadius: 50,

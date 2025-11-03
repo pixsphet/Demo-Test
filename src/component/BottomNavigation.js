@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Image, } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Image, Platform } from 'react-native';
 import { useNavigation, useNavigationState } from '@react-navigation/native';
 
 import HomeIcon from '../../assets/icons/Homeicon.png';
@@ -32,7 +32,7 @@ const BottomNavigation = () => {
         <View style={[ styles.circle, isActive.Home && styles.activeCircle ]}>
           <Image source={HomeIcon} style={styles.icon} />
         </View>
-        {isActive.Home && <Text style={styles.label}>หน้าหลัก</Text>}
+        {isActive.Home && <Text style={[styles.label, { fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium', fontWeight: '600' }]}>หน้าหลัก</Text>}
       </TouchableOpacity>
 
       {/* Chart */}
@@ -40,7 +40,7 @@ const BottomNavigation = () => {
         <View style={[ styles.circle, isActive.Chart && styles.activeCircle ]}>
           <Image source={ChartIcon} style={styles.icon} />
         </View>
-        {isActive.Chart && <Text style={styles.label}>แสดงกราฟ</Text>}
+        {isActive.Chart && <Text style={[styles.label, { fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium', fontWeight: '600' }]}>แสดงกราฟ</Text>}
       </TouchableOpacity>
 
       {/* Profile */}
@@ -48,7 +48,7 @@ const BottomNavigation = () => {
         <View style={[ styles.circle, isActive.Profile && styles.activeCircle ]}>
           <Image source={ProfileIcon} style={styles.icon} />
         </View>
-        {isActive.Profile && <Text style={styles.label}>บัญชี</Text>}
+        {isActive.Profile && <Text style={[styles.label, { fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium', fontWeight: '600' }]}>บัญชี</Text>}
       </TouchableOpacity>
     </View>
   );
@@ -99,9 +99,10 @@ const styles = StyleSheet.create({
      backgroundColor: '#F2D9EE',
   },
   label: {
-    fontSize: 13,
+    fontSize: 12,
     color: '#FFFFFF',
     marginTop: -10,
+    letterSpacing: 0.3,
   },
   icon: {
     width: 50,

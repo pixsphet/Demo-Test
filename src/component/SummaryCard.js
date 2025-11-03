@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, Image, TouchableOpacity } from 'react-native';
+import { View, Text, StyleSheet, Image, TouchableOpacity, Platform } from 'react-native';
 import Vector from '../../assets/icons/Vector.png';
 
 const fmt = (n) => Number(n || 0).toLocaleString('th-TH', { maximumFractionDigits: 0 });
@@ -67,11 +67,15 @@ const styles = StyleSheet.create({
     color: '#888',
     marginBottom: 2,
     fontWeight: '500',
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium',
+    letterSpacing: 0.5,
   },
   expenseAmount: {
-    fontSize: 24,
+    fontSize: 26,
     fontWeight: 'bold',
     color: '#E74C3C',
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium',
+    letterSpacing: 0.5,
   },
 
   // ✅ ด้านล่าง: รายรับ + ยอดรวม
@@ -93,15 +97,21 @@ const styles = StyleSheet.create({
     fontSize: 12,
     color: '#888',
     marginBottom: 2,
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif',
+    letterSpacing: 0.3,
   },
   incomeAmount: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
     color: '#27AE60',
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium',
+    letterSpacing: 0.5,
   },
   balanceAmount: {
-    fontSize: 16,
+    fontSize: 18,
     fontWeight: 'bold',
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif-medium',
+    letterSpacing: 0.5,
   },
 
   // ✅ ล่างสุด: Last text
@@ -114,6 +124,8 @@ const styles = StyleSheet.create({
   title2: { 
     color: '#737373',
     fontSize: 12,
+    fontFamily: Platform.OS === 'ios' ? 'Avenir Next' : 'sans-serif',
+    letterSpacing: 0.2,
   },
   icon: { 
     width: 14, 

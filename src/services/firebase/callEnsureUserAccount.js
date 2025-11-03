@@ -4,8 +4,8 @@ import { functionsASIA, functionsUS } from './index';
 
 export const callEnsureUserAccount = async () => {
   const tries = [
-    { name: 'asia-southeast1', fn: functionsASIA },
-    { name: 'us-central1', fn: functionsUS },
+    { name: 'asia-southeast1', fn: functionsASIA() },
+    { name: 'us-central1', fn: functionsUS() },
   ];
   for (const t of tries) {
     try {

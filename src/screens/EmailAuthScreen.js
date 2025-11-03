@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, Alert, KeyboardAvoidingView, Platform, ScrollView
 } from 'react-native';
+import { useTheme } from '../theme/ThemeProvider';
 
 import {
   getAuth,
@@ -213,91 +214,120 @@ export default function EmailAuthScreen({ navigation }) {
   useEffect(() => () => stopVerifyPolling(), []);
 
   // ====== UI ======
+  const { colors, textStyles } = useTheme();
   const strength = useMemo(() => passwordStrength(pw), [pw]);
   const issues = useMemo(() => (mode === 'signup' ? passwordIssues(pw, email) : []), [pw, email, mode]);
+  
+  const dynamicStyles = useMemo(() => makeStyles(colors), [colors]);
 
   return (
     <KeyboardAvoidingView style={{flex:1}} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
+      <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.page }]} keyboardShouldPersistTaps="handled">
         {mode === 'login' && (
-          <View style={styles.card}>
-            <Text style={styles.title}>เข้าสู่ระบบ</Text>
+          <View style={[styles.card, dynamicStyles.card]}>
+            <Text style={[styles.title, textStyles.h2, { color: colors.text }]}>เข้าสู่ระบบ</Text>
             <TextInput
-              style={styles.input} placeholder="อีเมล" autoCapitalize="none"
+              style={[styles.input, dynamicStyles.input]} placeholder="อีเมล" autoCapitalize="none"
               keyboardType="email-address" value={email} onChangeText={setEmail}
+              placeholderTextColor={colors.textDim}
             />
             <TextInput
-              style={styles.input} placeholder="รหัสผ่าน" secureTextEntry
+              style={[styles.input, dynamicStyles.input]} placeholder="รหัสผ่าน" secureTextEntry
               value={pw} onChangeText={setPw}
+              placeholderTextColor={colors.textDim}
             />
-            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled]} onPress={onLogin} disabled={loading}>
-              {loading ? <ActivityIndicator color="#fff"/> : <Text style={styles.btnText}>เข้าสู่ระบบ</Text>}
+            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled, { backgroundColor: colors.brand }]} onPress={onLogin} disabled={loading}>
+              {loading ? <ActivityIndicator color="#fff"/> : <Text style={[styles.btnText, textStyles.button, { color: '#fff' }]}>เข้าสู่ระบบ</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity onPress={() => setMode('forgot')} disabled={loading}>
-              <Text style={styles.link}>ลืมรหัสผ่าน</Text>
+              <Text style={[styles.link, textStyles.caption, { color: colors.textDim }]}>ลืมรหัสผ่าน</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setMode('signup')} disabled={loading}>
-              <Text style={styles.switch}>ยังไม่มีบัญชี? สมัครสมาชิก</Text>
+              <Text style={[styles.switch, textStyles.bodyMedium, { color: colors.text, fontWeight: textStyles.semibold.fontWeight }]}>ยังไม่มีบัญชี? สมัครสมาชิก</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {mode === 'signup' && (
-          <View style={styles.card}>
-            <Text style={styles.title}>สมัครสมาชิก</Text>
-            <TextInput style={styles.input} placeholder="ชื่อที่แสดง" value={name} onChangeText={setName}/>
-            <TextInput
-              style={styles.input} placeholder="อีเมล" autoCapitalize="none"
-              keyboardType="email-address" value={email} onChangeText={setEmail}
+          <View style={[styles.card, dynamicStyles.card]}>
+            <Text style={[styles.title, textStyles.h2, { color: colors.text }]}>สมัครสมาชิก</Text>
+            <TextInput 
+              style={[styles.input, dynamicStyles.input]} 
+              placeholder="ชื่อที่แสดง" 
+              value={name} 
+              onChangeText={setName}
+              placeholderTextColor={colors.textDim}
             />
             <TextInput
-              style={styles.input} placeholder={`รหัสผ่าน (≥${PASSWORD_MIN} + ใหญ่/เล็ก/เลข/พิเศษ)`}
-              secureTextEntry value={pw} onChangeText={setPw}
+              style={[styles.input, dynamicStyles.input]} 
+              placeholder="อีเมล" 
+              autoCapitalize="none"
+              keyboardType="email-address" 
+              value={email} 
+              onChangeText={setEmail}
+              placeholderTextColor={colors.textDim}
             />
-            <Text style={[styles.strength, {color: strengthColor[strength]}]}>
+            <TextInput
+              style={[styles.input, dynamicStyles.input]} 
+              placeholder={`รหัสผ่าน (≥${PASSWORD_MIN} + ใหญ่/เล็ก/เลข/พิเศษ)`}
+              secureTextEntry 
+              value={pw} 
+              onChangeText={setPw}
+              placeholderTextColor={colors.textDim}
+            />
+            <Text style={[styles.strength, textStyles.semibold, {color: strengthColor[strength]}]}>
               ความแข็งแรงรหัส: {strengthLabel[strength]}
             </Text>
-            {issues.length ? <Text style={styles.issues}>• {issues.join('\n• ')}</Text> : null}
+            {issues.length ? <Text style={[styles.issues, textStyles.caption, { color: '#b00' }]}>• {issues.join('\n• ')}</Text> : null}
             <TextInput
-              style={styles.input} placeholder="ยืนยันรหัสผ่าน" secureTextEntry
-              value={pw2} onChangeText={setPw2}
+              style={[styles.input, dynamicStyles.input]} 
+              placeholder="ยืนยันรหัสผ่าน" 
+              secureTextEntry
+              value={pw2} 
+              onChangeText={setPw2}
+              placeholderTextColor={colors.textDim}
             />
-            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled]} onPress={onSignup} disabled={loading}>
-              {loading ? <ActivityIndicator color="#fff"/> : <Text style={styles.btnText}>สมัคร + ส่งลิงก์ยืนยัน</Text>}
+            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled, { backgroundColor: colors.brand }]} onPress={onSignup} disabled={loading}>
+              {loading ? <ActivityIndicator color="#fff"/> : <Text style={[styles.btnText, textStyles.button, { color: '#fff' }]}>สมัคร + ส่งลิงก์ยืนยัน</Text>}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setMode('login')} disabled={loading}>
-              <Text style={styles.switch}>มีบัญชีแล้ว? เข้าสู่ระบบ</Text>
+              <Text style={[styles.switch, textStyles.bodyMedium, { color: colors.text, fontWeight: textStyles.semibold.fontWeight }]}>มีบัญชีแล้ว? เข้าสู่ระบบ</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {mode === 'forgot' && (
-          <View style={styles.card}>
-            <Text style={styles.title}>ลืมรหัสผ่าน</Text>
+          <View style={[styles.card, dynamicStyles.card]}>
+            <Text style={[styles.title, textStyles.h2, { color: colors.text }]}>ลืมรหัสผ่าน</Text>
             <TextInput
-              style={styles.input} placeholder="อีเมลที่ใช้สมัคร" autoCapitalize="none"
-              keyboardType="email-address" value={email} onChangeText={setEmail}
+              style={[styles.input, dynamicStyles.input]} 
+              placeholder="อีเมลที่ใช้สมัคร" 
+              autoCapitalize="none"
+              keyboardType="email-address" 
+              value={email} 
+              onChangeText={setEmail}
+              placeholderTextColor={colors.textDim}
             />
-            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled]} onPress={onForgot} disabled={loading}>
-              {loading ? <ActivityIndicator color="#fff"/> : <Text style={styles.btnText}>ส่งลิงก์รีเซ็ต</Text>}
+            <TouchableOpacity style={[styles.btn, loading && styles.btnDisabled, { backgroundColor: colors.brand }]} onPress={onForgot} disabled={loading}>
+              {loading ? <ActivityIndicator color="#fff"/> : <Text style={[styles.btnText, textStyles.button, { color: '#fff' }]}>ส่งลิงก์รีเซ็ต</Text>}
             </TouchableOpacity>
             <TouchableOpacity onPress={() => setMode('login')} disabled={loading}>
-              <Text style={styles.switch}>ย้อนกลับไปเข้าสู่ระบบ</Text>
+              <Text style={[styles.switch, textStyles.bodyMedium, { color: colors.text, fontWeight: textStyles.semibold.fontWeight }]}>ย้อนกลับไปเข้าสู่ระบบ</Text>
             </TouchableOpacity>
           </View>
         )}
 
         {mode === 'verify' && (
-          <View style={styles.card}>
-            <Text style={styles.title}>ยืนยันอีเมลของคุณ</Text>
-            <Text style={styles.centerText}>
+          <View style={[styles.card, dynamicStyles.card]}>
+            <Text style={[styles.title, textStyles.h2, { color: colors.text }]}>ยืนยันอีเมลของคุณ</Text>
+            <Text style={[styles.centerText, textStyles.body, { color: colors.text }]}>
               เราได้ส่งลิงก์ยืนยันไปที่: {'\n'}
-              <Text style={{fontWeight:'800'}}>{verEmail || email}</Text>{'\n'}
+              <Text style={[textStyles.bold, { color: colors.text }]}>{verEmail || email}</Text>{'\n'}
               เปิดอีเมลและกดลิงก์ จากนั้นกลับมาหน้านี้ ระบบจะพาคุณเข้าสู่แอปอัตโนมัติ
             </Text>
             <TouchableOpacity
-              style={[styles.btnOutline, loading && styles.btnOutlineDisabled]}
+              style={[styles.btnOutline, loading && styles.btnOutlineDisabled, { borderColor: colors.brand }]}
               onPress={async () => {
                 try {
                   setLoading(true);
@@ -313,11 +343,11 @@ export default function EmailAuthScreen({ navigation }) {
               }}
               disabled={loading}
             >
-              {loading ? <ActivityIndicator/> : <Text style={styles.btnOutlineText}>ส่งลิงก์อีกครั้ง</Text>}
+              {loading ? <ActivityIndicator/> : <Text style={[styles.btnOutlineText, textStyles.button, { color: colors.brand }]}>ส่งลิงก์อีกครั้ง</Text>}
             </TouchableOpacity>
 
             <TouchableOpacity onPress={() => setMode('login')} disabled={loading}>
-              <Text style={styles.switch}>เปลี่ยนอีเมล/เข้าสู่ระบบใหม่</Text>
+              <Text style={[styles.switch, textStyles.bodyMedium, { color: colors.text, fontWeight: textStyles.semibold.fontWeight }]}>เปลี่ยนอีเมล/เข้าสู่ระบบใหม่</Text>
             </TouchableOpacity>
           </View>
         )}
@@ -330,23 +360,37 @@ export default function EmailAuthScreen({ navigation }) {
 const styles = StyleSheet.create({
   page: { flexGrow: 1, justifyContent: 'center', padding: 20, backgroundColor: '#fff' },
   card: {
-    backgroundColor:'#fff', borderRadius:16, padding:18,
-    borderWidth:1, borderColor:'#eee', shadowColor:'#000', shadowOpacity:0.05, shadowRadius:8, shadowOffset:{width:0,height:4}, elevation:2
+    borderRadius:16, padding:18,
+    borderWidth:1, shadowColor:'#000', shadowOpacity:0.05, shadowRadius:8, shadowOffset:{width:0,height:4}, elevation:2
   },
-  title: { fontSize: 24, fontWeight: '800', marginBottom: 14, textAlign: 'center', color:'#111' },
+  title: { marginBottom: 14, textAlign: 'center' },
   input: {
-    borderWidth: 1, borderColor: '#ddd', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12,
-    marginBottom: 10, fontSize: 16, color:'#111'
+    borderWidth: 1, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12,
+    marginBottom: 10
   },
-  btn: { backgroundColor: '#ff5da8', paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 6 },
-  btnText: { color: '#fff', fontWeight: '700', fontSize: 16 },
+  btn: { paddingVertical: 14, borderRadius: 12, alignItems: 'center', marginTop: 6 },
+  btnText: {},
   btnDisabled: { opacity: 0.7 },
-  link: { textAlign: 'center', marginTop: 12, color: '#555' },
-  switch: { textAlign: 'center', marginTop: 16, fontWeight: '600', color: '#333' },
-  strength: { marginTop: -2, marginBottom: 6, fontWeight: '700' },
-  issues: { color: '#b00', marginBottom: 6, lineHeight: 18 },
-  btnOutline: { marginTop: 8, borderWidth:1.5, borderColor:'#ff5da8', borderRadius:12, paddingVertical:12, alignItems:'center' },
-  btnOutlineText: { color:'#ff5da8', fontWeight:'700' },
+  link: { textAlign: 'center', marginTop: 12 },
+  switch: { textAlign: 'center', marginTop: 16 },
+  strength: { marginTop: -2, marginBottom: 6 },
+  issues: { marginBottom: 6, lineHeight: 18 },
+  btnOutline: { marginTop: 8, borderWidth:1.5, borderRadius:12, paddingVertical:12, alignItems:'center' },
+  btnOutlineText: {},
   btnOutlineDisabled: { opacity: .6 },
-  centerText: { textAlign:'center', color:'#333', marginBottom:10 }
+  centerText: { textAlign:'center', marginBottom:10 }
 });
+
+function makeStyles(colors) {
+  return StyleSheet.create({
+    card: {
+      backgroundColor: colors.card,
+      borderColor: colors.outline,
+    },
+    input: {
+      borderColor: colors.outline,
+      color: colors.text,
+      backgroundColor: colors.inputBg,
+    },
+  });
+}
