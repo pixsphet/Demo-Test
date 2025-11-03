@@ -1,4 +1,4 @@
-// src/screens/ChartScreen.js (modular v23 - fixed account filtering)
+// src/screens/ChartScreen.js (modular v23 - with date_filter_preference sync)
 import { useEffect, useMemo, useState } from 'react';
 import {
   Dimensions,
@@ -46,7 +46,6 @@ const INCOME_CATEGORIES = [
 async function initializeCategories(uid) {
   if (!uid) return;
   try {
-    // ตรวจสอบว่ามี categories แล้วหรือไม่
     const existingSnap = await getDocs(collection(db, 'users', uid, 'categories'));
     const hasRealCategories = existingSnap.docs.some(d => d.id !== '__placeholder' && !d.id.startsWith('_'));
     
@@ -57,7 +56,6 @@ async function initializeCategories(uid) {
 
     console.log('⏳ Creating categories...');
     
-    // สร้าง expense categories
     for (const cat of EXPENSE_CATEGORIES) {
       await setDoc(doc(db, 'users', uid, 'categories', cat.id), {
         id: cat.id,
@@ -69,7 +67,6 @@ async function initializeCategories(uid) {
       console.log(`✅ Created: ${cat.name}`);
     }
 
-    // สร้าง income categories
     for (const cat of INCOME_CATEGORIES) {
       await setDoc(doc(db, 'users', uid, 'categories', cat.id), {
         id: cat.id,
@@ -91,7 +88,7 @@ async function initializeCategories(uid) {
 const startOfToday = () => { const d = new Date(); d.setHours(0,0,0,0); return d; };
 const getWeekRange = (base = new Date()) => {
   const d = new Date(base); d.setHours(0,0,0,0);
-  const day = (d.getDay() + 6) % 7; // Mon start
+  const day = (d.getDay() + 6) % 7;
   const start = new Date(d); start.setDate(d.getDate() - day);
   const end = new Date(start); end.setDate(start.getDate() + 6); end.setHours(23,59,59,999);
   return { start, end };
@@ -147,7 +144,7 @@ const CategoryIcon = ({ isSelected, onPress, label, iconSource, isDark }) => {
 };
 
 /* ---------- dropdown ---------- */
-const TimeframeDropdown = ({ timeframe, setTimeframe, isVisible, toggleDropdown, C }) => {
+const TimeframeDropdown = ({ timeframe, handleTimeframeChange, isVisible, toggleDropdown, C }) => {
   const options = [
     { id: 'week',  label: 'ภาพรวมประจำสัปดาห์' },
     { id: 'month', label: 'ภาพรวมประจำเดือน' },
@@ -177,7 +174,7 @@ const TimeframeDropdown = ({ timeframe, setTimeframe, isVisible, toggleDropdown,
             <TouchableOpacity
               key={opt.id}
               style={[styles.dropdownItem, { borderBottomColor: C.border }]}
-              onPress={() => { setTimeframe(opt.id); toggleDropdown(); }}
+              onPress={() => { handleTimeframeChange(opt.id); toggleDropdown(); }}
             >
               <Text style={[styles.dropdownItemText, { color: C.text }]}>{opt.label}</Text>
             </TouchableOpacity>
@@ -251,7 +248,6 @@ const PALETTE = ['#f87171','#fb923c','#fbbf24','#a3e635','#34d399','#22d3ee','#6
 const ChartScreen = () => {
   const { isDark = false, colors, toggleTheme } = (useTheme?.() || {});
 
-  // 🎨 กำหนดสีจากธีม (มี fallback)
   const C = useMemo(() => ({
     bg:       colors?.bg       ?? (isDark ? '#0b0f14' : '#ffffff'),
     card:     colors?.card     ?? (isDark ? '#111827' : '#F9F9F9'),
@@ -287,6 +283,27 @@ const ChartScreen = () => {
     return unsub;
   }, []);
 
+  // ✅ โหลด date_filter_preference เมื่อ uid เปลี่ยน
+  useEffect(() => {
+    if (!uid) return;
+    
+    (async () => {
+      try {
+        const userDocSnap = await getDocs(collection(db, 'users'));
+        const userDoc = userDocSnap.docs.find(d => d.id === uid);
+        if (userDoc?.exists()) {
+          const pref = userDoc.data()?.date_filter_preference;
+          if (pref && ['week', 'month'].includes(pref)) {
+            setTimeframe(pref);
+            console.log('✅ ChartScreen loaded date_filter_preference:', pref);
+          }
+        }
+      } catch (e) {
+        console.warn('⚠️ ChartScreen load date_filter_preference error:', e.message);
+      }
+    })();
+  }, [uid]);
+
   // ✅ ดึงข้อมูลบัญชี
   useEffect(() => {
     if (!uid) return;
@@ -299,7 +316,6 @@ const ChartScreen = () => {
         console.log('🏦 Accounts loaded:', arr.length, 'total,', actives.length, 'active');
         console.log('🏦 Accounts:', actives);
 
-        // สร้าง map สำหรับ lookup
         const map = {};
         arr.forEach((acc) => {
           const accountId = acc.id ?? acc.bankId ?? acc.icon_key;
@@ -321,16 +337,13 @@ const ChartScreen = () => {
   useEffect(() => {
     if (!uid) return;
     
-    // ✅ สร้าง categories ถ้าไม่มี
     initializeCategories(uid);
     
-    // ดึง categories
     getDocs(collection(db, 'users', uid, 'categories'))
       .then((snap) => {
         const map = {}; let idx = 0;
         snap.forEach((docSnap) => {
           const c = docSnap.data(); const id = docSnap.id;
-          // ข้ามสิ่งที่เป็น placeholder
           if (id === '__placeholder' || id.startsWith('_')) return;
           
           map[id] = { 
@@ -355,11 +368,10 @@ const ChartScreen = () => {
     const now = startOfToday();
     const { start, end } = timeframe === 'week' ? getWeekRange(now) : getMonthRange(now);
     
-    // ✅ ดึงทั้งหมด แล้ว filter ด้วย txnDate ในโค้ด
     const q = query(
       collection(db, 'users', uid, 'transaction_records'),
       orderBy('createdAt','desc'),
-      limit(500) // ดึงสูงสุด 500
+      limit(500)
     );
     
     getDocs(q)
@@ -368,13 +380,11 @@ const ChartScreen = () => {
         const arr = snap.docs.map((d) => {
           const x = d.data();
           
-          // ✅ สร้าง txnDate จาก txnDate field (format: "2025-10-25")
           let txnDate = new Date();
           if (x.txnDate) {
-            // Parse "2025-10-25" → Date object
             const dateParts = String(x.txnDate).split('-');
             const year = parseInt(dateParts[0]);
-            const month = parseInt(dateParts[1]) - 1; // JavaScript month เริ่มจาก 0
+            const month = parseInt(dateParts[1]) - 1;
             const day = parseInt(dateParts[2]);
             
             const timeParts = String(x.txnTime || '00:00').split(':');
@@ -398,12 +408,10 @@ const ChartScreen = () => {
           };
         });
         
-        // ✅ Filter ด้วย txnDate ตามช่วง timeframe
         const filtered = arr.filter(t => {
           return t.txnDate >= start && t.txnDate <= end;
         });
         
-        // ✅ Debug: แสดงรายละเอียด income/expense
         let totalIncome = 0, totalExpense = 0;
         filtered.forEach(t => {
           if (t.type === 'income') totalIncome += t.amount;
@@ -416,7 +424,6 @@ const ChartScreen = () => {
         console.log('💸 Total Expense:', totalExpense);
         console.log('📊 First transaction:', filtered[0]);
         
-        // แสดง breakdown by type
         const incomeList = filtered.filter(t => t.type === 'income');
         const expenseList = filtered.filter(t => t.type === 'expense');
         console.log(`📥 Income count: ${incomeList.length}, 📤 Expense count: ${expenseList.length}`);
@@ -429,7 +436,23 @@ const ChartScreen = () => {
       });
   }, [uid, timeframe]);
 
-  // ✅ สร้าง account icons พร้อม bankId
+  // ✅ บันทึก date_filter_preference เมื่อ timeframe เปลี่ยน
+  const handleTimeframeChange = async (val) => {
+    setTimeframe(val);
+    if (uid) {
+      try {
+        await setDoc(
+          doc(getFirestore(), 'users', uid),
+          { date_filter_preference: val },
+          { merge: true }
+        );
+        console.log('✅ ChartScreen saved date_filter_preference:', val);
+      } catch (e) {
+        console.warn('⚠️ ChartScreen save date_filter_preference error:', e.message);
+      }
+    }
+  };
+
   const accountIcons = useMemo(() => ([
     { id: 'all', name: 'ALL', isSystem: true, icon: null },
     ...accountsActive.map((acc) => ({
@@ -441,7 +464,6 @@ const ChartScreen = () => {
     })),
   ]), [accountsActive]);
 
-  // ✅ Filter transactions ตามบัญชีที่เลือก
   const transactionsByAccount = useMemo(() => {
     console.log('🔍 Filtering transactions... selectedAccount:', selectedAccount);
     console.log('🔍 All transactions:', transactions.length, 'items');
@@ -451,7 +473,6 @@ const ChartScreen = () => {
       return transactions;
     }
     
-    // เลือก account ที่ match กับ selectedAccount
     const selectedAcc = accountsActive.find(a => (a.id ?? a.bankId ?? a.icon_key) === selectedAccount);
     console.log('🏦 Selected account:', selectedAcc);
     
@@ -462,7 +483,6 @@ const ChartScreen = () => {
 
     console.log('🔗 Filtering by accountId:', accountId, 'or bankId:', bankId);
 
-    // Filter transactions ที่ match accountId หรือ bankId
     const filtered = transactions.filter((t) => {
       return (t.accountId === accountId || t.accountId === bankId || 
               t.bankId === bankId || t.bankId === accountId ||
@@ -475,7 +495,6 @@ const ChartScreen = () => {
     return filtered;
   }, [transactions, selectedAccount, accountsActive, accountsMap]);
 
-  // ✅ สร้างข้อมูล bar chart (ใช้ type field)
   const barChartData = useMemo(() => {
     console.log('📈 Building bar chart... transactions:', transactionsByAccount.length);
     
@@ -495,7 +514,6 @@ const ChartScreen = () => {
         transactionsByAccount.forEach((t) => {
           if (t.txnDate.toDateString() !== d.toDateString()) return;
           
-          // ✅ ใช้ t.type แทน categoriesMap
           if (t.type === 'income') {
             inc += t.amount;
           } else {
@@ -515,7 +533,6 @@ const ChartScreen = () => {
       const day = t.txnDate.getDate(); 
       const idx = Math.min(3, Math.floor((day-1)/7));
       
-      // ✅ ใช้ t.type แทน categoriesMap
       if (t.type === 'income') {
         incomeData[idx] += t.amount;
       } else {
@@ -526,28 +543,23 @@ const ChartScreen = () => {
     return { labels: weeks, incomeData, expenseData };
   }, [transactionsByAccount, timeframe]);
 
-  // ✅ สร้างข้อมูล pie chart (เฉพาะรายจ่าย breakdown by categoryId)
   const expenseByCategory = useMemo(() => {
     console.log('🥧 Building pie chart... transactions:', transactionsByAccount.length);
     
     const summary = {};
     
     transactionsByAccount.forEach((t) => {
-      // ✅ ใช้ t.type แทน categoriesMap
-      if (t.type !== 'expense') return; // เอาแค่ expense
+      if (t.type !== 'expense') return;
       
       const expenseAmount = Math.abs(t.amount);
       
-      // Group by categoryId
       const catId = t.categoryId || '__uncategorized';
       summary[catId] = (summary[catId] || 0) + expenseAmount;
     });
     
-    // สร้าง result array
     const result = [];
     
     Object.entries(summary).forEach(([catId, amount], i) => {
-      // ดึงชื่อ category จาก categoriesMap
       let name = catId;
       let color = PALETTE[i % PALETTE.length];
       
@@ -574,7 +586,6 @@ const ChartScreen = () => {
     return result;
   }, [transactionsByAccount, categoriesMap, C.pieLegend]);
 
-  // ✅ หาข้อมูลบัญชีที่เลือก
   const currentAccount =
     selectedAccount === 'all'
       ? { bankName: 'ทุกบัญชี' }
@@ -584,7 +595,6 @@ const ChartScreen = () => {
     <SafeAreaView style={[styles.container, { backgroundColor: C.bg }]} edges={['top']}>
       <View style={[styles.pinkHeader, { backgroundColor: C.header }]} />
 
-      {/* ปุ่มสลับธีม */}
       {typeof toggleTheme === 'function' && (
         <TouchableOpacity
           onPress={toggleTheme}
@@ -598,7 +608,7 @@ const ChartScreen = () => {
         <View style={{ marginTop: 16 }}>
           <TimeframeDropdown
             timeframe={timeframe}
-            setTimeframe={setTimeframe}
+            handleTimeframeChange={handleTimeframeChange}
             isVisible={isDropdownVisible}
             toggleDropdown={() => setIsDropdownVisible((prev) => !prev)}
             C={C}

@@ -18,6 +18,7 @@ import ChartScreen from '../../src/screens/ChartScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 import SelectCalendarScreen from '../../src/screens/SelectCalendarScreen';
 import EditProfileScreen from '../screens/EditProfileScreen';
+import EmailAuthScreen from '../screens/EmailAuthScreen';
 
 const Stack = createNativeStackNavigator();
 
@@ -46,9 +47,10 @@ export default function AppNavigator() {
   return (
     <NavigationContainer theme={navTheme}>
       <Stack.Navigator
-        initialRouteName={isUserLoggedIn ? ROUTES.Home : ROUTES.Phone}
+        initialRouteName={isUserLoggedIn ? ROUTES.Home : ROUTES.EmailAuth}
         screenOptions={{ headerShown: false }}
       >
+        <Stack.Screen name={ROUTES.EmailAuth} component={EmailAuthScreen} />
         <Stack.Screen name={ROUTES.Phone} component={PhoneScreen} />
         <Stack.Screen name={ROUTES.OTP} component={OTPScreen} />
         <Stack.Screen name={ROUTES.Home} component={HomeScreen} />

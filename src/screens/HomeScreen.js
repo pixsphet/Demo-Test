@@ -27,7 +27,8 @@ export default function HomeScreen({ navigation }) {
   const [uid, setUid] = useState(null);
   const [lastAppOpenAt, setLastAppOpenAt] = useState(null);
   const [lastLoginAt, setLastLoginAt] = useState(null);
-  const [dateFilter, setDateFilter] = useState('all'); 
+  // ⬇️ ใช้ object เสมอ (ให้ตรงกับ CalendarScreen)
+  const [dateFilter, setDateFilter] = useState({ type: 'preset', key: 'all' });
   const appStateRef = useRef(AppState.currentState);
 
   // Modal edit
@@ -36,9 +37,9 @@ export default function HomeScreen({ navigation }) {
   const [deleting, setDeleting] = useState(false);
 
   // Banks
-  const [enabledBanks, setEnabledBanks] = useState([]);      
-  const [enabledBankDocs, setEnabledBankDocs] = useState([]);  
-  const [selectedKey, setSelectedKey] = useState(null);       
+  const [enabledBanks, setEnabledBanks] = useState([]);
+  const [enabledBankDocs, setEnabledBankDocs] = useState([]);
+  const [selectedKey, setSelectedKey] = useState(null);
 
   // Transactions
   const [txns, setTxns] = useState([]);
@@ -67,8 +68,8 @@ export default function HomeScreen({ navigation }) {
     const unsub = onAuthStateChanged(fbAuth, async (user) => {
       if (!user) {
         setUid(null);
-        // ตั้งชื่อ route ให้ตรงกับของคุณ
-        navigation.reset({ index: 0, routes: [{ name: 'PhoneScreen' }] });
+        // ⬇️ เปลี่ยนให้ไป EmailAuthScreen แทน PhoneScreen
+        navigation.reset({ index: 0, routes: [{ name: 'EmailAuthScreen' }] });
         return;
       }
       setUid(user.uid);
@@ -88,6 +89,19 @@ export default function HomeScreen({ navigation }) {
       } catch (e) {
         console.log('update last_login_at failed:', e?.message);
       }
+
+      // ⛔️ ลบการตั้งค่าเก่าที่เขียนทับ dateFilter เป็น string ('week'/'month') เพื่อไม่ให้พัง
+      // ถ้าต้องมีจริงในอนาคตควร map เป็น object {type:'preset', key:'thisMonth' ...}
+      // try {
+      //   const userDocSnap = await getDocs(collection(db, 'users'));
+      //   const userDoc = userDocSnap.docs.find(d => d.id === user.uid);
+      //   if (userDoc?.exists()) {
+      //     const pref = userDoc.data()?.date_filter_preference;
+      //     // map เป็น payload ที่ถูกต้องที่นี่ ถ้าต้องใช้
+      //   }
+      // } catch (e) {
+      //   console.warn('HomeScreen load date_filter_preference error:', e.message);
+      // }
      });
     return unsub;
   }, [navigation, fbAuth]);
@@ -131,8 +145,8 @@ export default function HomeScreen({ navigation }) {
   }, [uid, db]);
 
   useEffect(() => {
-      if (selectedKey && !enabledBanks.includes(selectedKey)) setSelectedKey(null);
-    }, [enabledBanks, selectedKey]);
+    if (selectedKey && !enabledBanks.includes(selectedKey)) setSelectedKey(null);
+  }, [enabledBanks, selectedKey]);
 
   // map bankId -> doc (ชื่อสำหรับโชว์)
   const userBankMap = useMemo(
@@ -227,10 +241,16 @@ export default function HomeScreen({ navigation }) {
     return () => clearTimeout(timer);
   }, [uid]);
 
+  // ---------- วันที่ของรายการ ----------
   const getDateFromTxn = (t) => {
-    // ถ้ามี txnDate (YYYY-MM-DD) ให้ถือเป็นวันที่อ้างอิงหลักสำหรับการกรอง/สรุป
+    // ถ้ามี txnDate (YYYY-MM-DD) ให้ถือเป็นหลัก (แปลงแบบ local กัน timezone เพี้ยน)
     if (t?.txnDate && typeof t.txnDate === 'string') {
-      // บังคับเป็นเที่ยงคืนตาม local (เลี่ยง timezone เพี้ยน)
+      const parts = t.txnDate.split('-').map(Number);
+      if (parts.length === 3) {
+        const [y,m,d] = parts;
+        return new Date(y, (m-1), d, 0, 0, 0, 0);
+      }
+      // fallback เดิม
       return new Date(`${t.txnDate}T00:00:00`);
     }
     const ts = t?.txnAt || t?.createdAt || t?.datetime;
@@ -249,21 +269,62 @@ export default function HomeScreen({ navigation }) {
     });
   };
 
+  // ---------- helper แปลง period → {start,end} ----------
+  function toStartOfDay(d) { const x = new Date(d); x.setHours(0,0,0,0); return x; }
+  function toEndOfDay(d)   { const x = new Date(d); x.setHours(23,59,59,999); return x; }
+
+  function normalizePeriodToRange(period) {
+    if (!period) return null;
+
+    // กันเคสเก่า: ถ้าเผลอเป็น string
+    if (typeof period === 'string') {
+      if (period === 'all') return null;
+      const [y, m] = period.split('-').map(Number);
+      if (!y || !m) return null;
+      const start = new Date(y, m - 1, 1, 0, 0, 0, 0);
+      const end   = new Date(y, m, 0, 23, 59, 59, 999);
+      return { start, end };
+    }
+
+    // object จาก CalendarScreen
+    if (period?.type === 'preset' || period?.type === 'range') {
+      if (period.key === 'all') return null;
+      const s = period.start ? new Date(period.start) : null;
+      const e = period.end   ? new Date(period.end)   : null;
+      if (!s || !e) return null;
+      return { start: toStartOfDay(s), end: toEndOfDay(e) };
+    }
+    return null;
+  }
+
+  // ---------- คำนวณรายการที่แสดง ----------
   const displayItems = useMemo(() => {
-    // 1) กรองตามเดือน/ทั้งหมด
-    const base = (dateFilter === 'all')
-      ? txns
-      : txns.filter((t) => {
+    // 1) กรองตามช่วงเวลาถ้ามีการเลือก
+    const rng = normalizePeriodToRange(dateFilter);
+    const byPeriod = rng
+      ? txns.filter((t) => {
           const d = getDateFromTxn(t);
-          const [year, month] = dateFilter.split('-').map(Number);
-          return d.getFullYear() === year && (d.getMonth() + 1) === month;
-        });
+          return d >= rng.start && d <= rng.end;
+        })
+      : txns;
 
-    // 2) กรองตามธนาคารที่เลือก (null = ALL, 'ADD' ไม่ต้องกรอง)
-    if (!selectedKey || selectedKey === 'ADD') return base;
-    return base.filter((t) => getTxnBankId(t) === selectedKey);
+    // 2) กรองตามที่มาของรายการ
+    const validBankIds = new Set(['kbank', 'scb', 'ktb', 'bbl', 'bay', 'gsb', 'ttb', 'ghb']); // ธนาคารที่มีในระบบ
+
+    if (!selectedKey || selectedKey === 'ADD') {
+      // กรณีเลือก ALL: แสดงทั้งรายการจากธนาคารและรายการที่ผู้ใช้กรอกเอง
+      return byPeriod.filter(t => {
+        const bankId = getTxnBankId(t);
+        // กรณีไม่มี bankId หรือ bankId เป็น manual = รายการที่ผู้ใช้กรอกเอง
+        if (!bankId || bankId.toLowerCase() === 'manual') return true;
+        // กรณีมี bankId = ต้องเป็นธนาคารที่มีในระบบ
+        return validBankIds.has(bankId.toLowerCase());
+      });
+    } else {
+      // กรณีเลือกธนาคารใดธนาคารหนึ่ง: แสดงเฉพาะรายการของธนาคารนั้น
+      return byPeriod.filter((t) => getTxnBankId(t) === selectedKey);
+    }
   }, [txns, dateFilter, selectedKey]);
-
 
   const [sumIncome, sumExpense] = useMemo(() => {
     let income = 0, expense = 0;
@@ -274,7 +335,6 @@ export default function HomeScreen({ navigation }) {
     }
     return [income, expense];
   }, [displayItems]);
-
 
   const net = sumIncome - sumExpense;
 
@@ -302,7 +362,7 @@ export default function HomeScreen({ navigation }) {
     return lastLoginText;
   }, [lastAppOpenAtText, lastLoginText]);
 
-   const pickBankId = (row) => {
+  const pickBankId = (row) => {
     const v = row?.bankId ?? row?.source?.bankId ?? row?.accountId ?? null;
     if (!v) return null;
     const bad = new Set([
@@ -324,6 +384,11 @@ export default function HomeScreen({ navigation }) {
       bankId: pickBankId(row),
       source: row?.source || null,
       attachment: row?.attachment || row?.image || null,
+      txnTime: row?.txnTime || '',
+      senderName: row?.senderName || '',
+      receiverName: row?.receiverName || '',
+      txnDate: row?.txnDate || '',
+      ocrRecordId: row?.ocrRecordId || null,
     });
     setEditVisible(true);
   };
@@ -360,13 +425,16 @@ export default function HomeScreen({ navigation }) {
         amount: Math.abs(Number(row?.amount || 0)).toString(),
         note: row?.note || '',
         bankId,
-        ocrRecordId: row?.source?.recordId ?? row?.ocrRecordId ?? null,
+        ocrRecordId: row?.ocrRecordId || null,
         attachmentUrl,
         attachmentStoragePath,
         category_id: row?.category_id ?? null,
         category_name: row?.category_name ?? '',
         txnAt: originalDate,
         txnDate: row?.txnDate ?? undefined,
+        txnTime: row?.txnTime || '',
+        senderName: row?.senderName || '',
+        receiverName: row?.receiverName || '',
       },
     });
   };
@@ -379,12 +447,12 @@ export default function HomeScreen({ navigation }) {
     }
     Alert.alert('ลบรายการ?', 'คุณต้องการลบรายการนี้หรือไม่', [
       { text: 'ยกเลิก', style: 'cancel', onPress: () => setDeleting(false) },
-      { 
-        text: 'ลบ', 
-        style: 'destructive', 
+      {
+        text: 'ลบ',
+        style: 'destructive',
         onPress: async () => {
-          setEditVisible(false); 
-          await deleteNow(id); 
+          setEditVisible(false);
+          await deleteNow(id);
         },
       },
     ]);
@@ -444,16 +512,16 @@ export default function HomeScreen({ navigation }) {
         attachmentUrl,
         attachmentStoragePath,
 
-        // ✅ ส่งหมวดไปด้วยเพื่อให้หน้า Add เลือกหมวดเดิมให้
+        // ส่งหมวดไปด้วยเพื่อให้หน้า Add เลือกหมวดเดิมให้
         category_id: row?.category_id ?? null,
         category_name: row?.category_name ?? '',
 
-        // ✅ ส่งวันที่ไว้กันเพี้ยน
+        // ส่งวันที่ไว้กันเพี้ยน
         txnDate: row?.txnDate ?? undefined,
       },
     });
   };
-  
+
   return (
     <View style={styles.container}>
       <View style={[styles.header, { height: headerTotalH, paddingTop: insets.top + 12 }]}>
@@ -543,7 +611,6 @@ export default function HomeScreen({ navigation }) {
       </View>
 
       <TouchableOpacity
-
         style={[styles.fab, { bottom: fabBottom }]}
         onPress={() => navigation.navigate('AddListScreen')}
         activeOpacity={0.9}

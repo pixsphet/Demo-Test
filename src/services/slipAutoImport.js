@@ -1,60 +1,73 @@
 // src/services/slipAutoImport.js
 import { Platform, PermissionsAndroid } from "react-native";
 import * as MediaLibrary from "expo-media-library";
-// ใช้ legacy API เพื่อตัด warning + คงเมธอดเดิม
+// ใช้ตัว legacy ได้ ถ้าโปรเจกต์คุณตั้งแบบนี้ไว้
 import * as FileSystem from "expo-file-system/legacy";
 import CryptoJS from "crypto-js";
-import auth from "@react-native-firebase/auth";
+import { getAuth } from "@react-native-firebase/auth";
 import {
   getFirestore, collection, query, where, limit, getDocs,
   setDoc, doc, serverTimestamp
 } from "@react-native-firebase/firestore";
+import {
+  getStorage, ref, uploadString
+} from "@react-native-firebase/storage";
+// สำหรับ fallback ถ้าไม่มี uploadString
 import storage from "@react-native-firebase/storage";
 
-// 🔁 เปลี่ยนมาใช้ Hosting URL แทน Gateway/Run
-const HOSTING_API_BASE = "https://appbanteukbill.web.app/api";
-const INGEST_URL = `${HOSTING_API_BASE}/ingest`;
-const HEALTH_URL = `${HOSTING_API_BASE}/health`;
-const FIREBASE_BUCKET = "appbanteukbill.appspot.com"; // ชื่อ bucket จริงของ Firebase Storage
+// ✅ ใช้ OCR Server URL จาก config
+import { HEALTH_URL, INGEST_URL } from "../config/api";
+
+const FIREBASE_BUCKET = "appbanteukbill.firebasestorage.app";
+
+const L = (...a) => console.log("[slip-auto-import]", ...a);
+
+// ให้แน่ใจว่า endpoint ลงท้าย /ingest (กันพลาดถ้าใส่ base มา)
+const resolveIngestUrl = (u) => {
+  if (!u) return "";
+  const t = String(u).replace(/\/+$/, "");
+  return /\/ingest$/.test(t) ? t : `${t}/ingest`;
+};
 
 // 🔐 helper: POST พร้อมแนบ Firebase ID Token
 async function authPost(url, body) {
-  const user = auth().currentUser;
-  if (!user) throw new Error("Not signed in");
-  const idToken = await user.getIdToken();
-  const res = await fetch(url, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify(body),
-  });
+  const user = getAuth().currentUser;
+  const headers = { 'Content-Type': 'application/json' };
+
+  try {
+    if (user) {
+      // modular API ถูกต้อง
+      const token = await getAuth().currentUser?.getIdToken(true);
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+  } catch (e) {
+    // เซิร์ฟเวอร์เราตั้ง SKIP_AUTH=1 ไว้แล้ว → ถ้าเอา token ไม่ได้ให้ยิงแบบไม่ใส่ auth ได้
+    console.log('[authPost] no token, sending without auth (SKIP_AUTH=1):', e?.message);
+  }
+
+  const finalUrl = resolveIngestUrl(url);
+  const res = await fetch(finalUrl, { method: 'POST', headers, body: JSON.stringify(body) });
+
   let data = null;
-  try { data = await res.json(); } catch { /* ignore */ }
+  try { data = await res.json(); } catch {}
+  console.log('[authPost] status:', res.status, 'ok:', res.ok, 'url:', finalUrl);
   return { status: res.status, ok: res.ok, data };
 }
 
 // ✅ mapping อัลบั้ม → bankId
 const BANK_ALBUMS = ["KPlus", "SCB EASY", "Krungthai", "Bangkok Bank", "BBL"];
-const BANK_MAP = { "KPlus":"kbank","SCB EASY":"scb","Krungthai":"ktb","Bangkok Bank":"bbl","BBL":"bbl" };
-
-const L = (...a) => console.log("[slip-auto-import]", ...a);
+const BANK_MAP = { KPlus: "kbank", "SCB EASY": "scb", Krungthai: "ktb", "Bangkok Bank": "bbl", BBL: "bbl" };
 
 // -----------------------------------------------------
 // Permission
 // -----------------------------------------------------
 async function ensurePhotosPermission() {
   if (Platform.OS === "android" && Platform.Version >= 33) {
-    const r = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES
-    );
+    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_MEDIA_IMAGES);
     if (r === PermissionsAndroid.RESULTS.GRANTED) return true;
   }
   if (Platform.OS === "android") {
-    const r = await PermissionsAndroid.request(
-      PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE
-    );
+    const r = await PermissionsAndroid.request(PermissionsAndroid.PERMISSIONS.READ_EXTERNAL_STORAGE);
     if (r === PermissionsAndroid.RESULTS.GRANTED) return true;
   }
   let perm = await MediaLibrary.getPermissionsAsync();
@@ -84,9 +97,7 @@ async function resolveLocalFilePath(uriOrAsset) {
 async function readFileB64(uriOrAsset) {
   const path = await resolveLocalFilePath(uriOrAsset);
   const uri = path.startsWith("file://") ? path : `file://${path}`;
-  return FileSystem.readAsStringAsync(uri, {
-    encoding: FileSystem.EncodingType.Base64,
-  });
+  return FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
 }
 
 function sha256(b64) {
@@ -95,11 +106,7 @@ function sha256(b64) {
 
 async function isDuplicate(db, uid, hash) {
   const snap = await getDocs(
-    query(
-      collection(db, "users", uid, "ocr_records"),
-      where("sha256", "==", hash),
-      limit(1)
-    )
+    query(collection(db, "users", uid, "ocr_records"), where("sha256", "==", hash), limit(1))
   );
   return !snap.empty;
 }
@@ -111,27 +118,28 @@ const guessContentType = (fn = "") =>
   : "image/jpeg";
 
 // -----------------------------------------------------
-// Ping server (ผ่าน Hosting → Functions)
+// Ping server (ผ่าน OCR Server)
 // -----------------------------------------------------
 export async function pingOcrServer() {
   try {
-    const r = await fetch(HEALTH_URL, { method: "GET" });
-    console.log("[ping] →", HEALTH_URL, r.ok);
+    const r = await fetch(HEALTH_URL);
+    console.log('[ping]', HEALTH_URL, r.ok, r.status);
+    if (!r.ok) {
+      const t = await r.text().catch(()=> '');
+      console.log('[ping] body:', t.slice(0, 200));
+    }
     return !!r.ok;
-  } catch {
-    console.log("[ping] →", HEALTH_URL, false);
+  } catch (e) {
+    console.log('[ping]', HEALTH_URL, 'ERROR', e?.name, e?.message);
     return false;
   }
 }
-
 // -----------------------------------------------------
 // Main
 // -----------------------------------------------------
-export async function autoImportNewSlips(
-  limitPerAlbum = 50,
-  recentsFallback = 120
-) {
-  const uid = auth().currentUser?.uid;
+export async function autoImportNewSlips(limitPerAlbum = 50, recentsFallback = 120) {
+  const auth = getAuth();
+  const uid = auth.currentUser?.uid;
   if (!uid) return { imported: 0, error: "Not signed in" };
 
   const okPerm = await ensurePhotosPermission();
@@ -166,11 +174,21 @@ export async function autoImportNewSlips(
     const storagePath = `slips/${uid}/${hash}.jpg`;
     const ctype = guessContentType(filename);
     try {
-      const ref = storage().ref(storagePath);
-      await ref.putString(b64, 'base64', {
-        contentType: ctype,
-        customMetadata: { ownerUid: uid, source: albumLabel, client: "app" },
-      });
+      const storageMod = getStorage();
+      const storageRef = ref(storageMod, storagePath);
+      try {
+        // RNFB v23+ (ที่ expose uploadString)
+        await uploadString(storageRef, b64, "base64", {
+          contentType: ctype,
+          customMetadata: { ownerUid: uid, source: albumLabel, client: "app" },
+        });
+      } catch (e) {
+        // Fallback สำหรับบางเวอร์ชันที่ไม่มี uploadString
+        await storage().ref(storagePath).putString(b64, "base64", {
+          contentType: ctype,
+          customMetadata: { ownerUid: uid, source: albumLabel, client: "app" },
+        });
+      }
     } catch (e) {
       L("upload fail:", e?.message || e);
       skipped++;
@@ -178,26 +196,37 @@ export async function autoImportNewSlips(
     }
 
     // 4) เขียน ocr_records (เบื้องต้น)
-    await setDoc(doc(db, "users", uid, "ocr_records", hash), {
-      ownerUid: uid,
-      storagePath,
-      sha256: hash,
-      source: albumLabel,
-      bankId: BANK_MAP[albumLabel] || null,
-      status: "import",
-      image: { fileName: filename },
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    }, { merge: true });
+    await setDoc(
+      doc(db, "users", uid, "ocr_records", hash),
+      {
+        ownerUid: uid,
+        storagePath,            // <— ใช้ path เดียวกับที่อัปโหลด
+        sha256: hash,
+        source: albumLabel,
+        bankId: BANK_MAP[albumLabel] || null,
+        status: "import",       // <— ให้ forceIngest เจอ
+        image: { fileName: filename },
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
 
-    // 5) แจ้ง OCR ingest → Hosting URL (ส่ง gcsPath)
+    // 5) แจ้ง OCR ingest
     try {
-      const gcsPath = `gs://${FIREBASE_BUCKET}/${storagePath}`;
+      const clean = String(storagePath).replace(/^gs:\/\/[^/]+\//, "").replace(/^\/+/, "");
+      const gcsPath = `gs://${FIREBASE_BUCKET}/${clean}`;
       const bankId = BANK_MAP[albumLabel] || undefined;
-      const r = await authPost(INGEST_URL, { gcsPath, bankId });
-      L("[ingest]", hash.slice(0,8), r.status, r.ok, "via", INGEST_URL,
-        typeof r.data === "string" ? r.data.slice(0,120) : JSON.stringify(r.data || {}).slice(0,120));
-      // TODO: ถ้าต้องอัปเดตสถานะ doc เพิ่มเมื่อ ingest ok ให้ทำที่นี่
+      const r = await authPost(INGEST_URL, { gcsPath, bankId: bankId || null, uid, docId: hash, });
+      L(
+        "[ingest]",
+        hash.slice(0, 8),
+        r.status,
+        r.ok,
+        "via",
+        resolveIngestUrl(INGEST_URL),
+        typeof r.data === "string" ? r.data.slice(0, 120) : JSON.stringify(r.data || {}).slice(0, 120)
+      );
     } catch (e) {
       console.warn("[slip-auto-import] ingest call failed:", e?.message || e);
     }
@@ -210,7 +239,7 @@ export async function autoImportNewSlips(
   try {
     const albums = await MediaLibrary.getAlbumsAsync();
     for (const title of BANK_ALBUMS) {
-      const found = albums.find(a => (a.title || "").toLowerCase().includes(title.toLowerCase()));
+      const found = albums.find((a) => (a.title || "").toLowerCase().includes(title.toLowerCase()));
       if (!found) continue;
       const res = await MediaLibrary.getAssetsAsync({
         album: found.id, first: limitPerAlbum, mediaType: ["photo"]
@@ -225,10 +254,8 @@ export async function autoImportNewSlips(
 
   // 2) Fallback: Recents
   if (imported === 0 && recentsFallback > 0) {
-    const res = await MediaLibrary.getAssetsAsync({
-      first: recentsFallback, mediaType: ["photo"]
-    });
-    for (const asset of (res.assets || [])) {
+    const res = await MediaLibrary.getAssetsAsync({ first: recentsFallback, mediaType: ["photo"] });
+    for (const asset of res.assets || []) {
       await processAsset(asset, "recents");
     }
   }
@@ -237,22 +264,25 @@ export async function autoImportNewSlips(
 }
 
 export async function forceIngestOne(item) {
-  // รองรับรูปแบบเดิม: ถ้ามี gcsPath แล้วใช้เลย, ถ้าไม่มีก็ประกอบจาก storagePath
   let gcsPath = item?.gcsPath;
   if (!gcsPath) {
-    if (typeof item?.imageUrl === "string" && item.imageUrl.startsWith("gs://")) {
+    if (typeof item?.imageUrl === 'string' && item.imageUrl.startsWith('gs://')) {
       gcsPath = item.imageUrl;
     } else if (item?.storagePath) {
-      gcsPath = `gs://${FIREBASE_BUCKET}/${item.storagePath}`;
+      const clean = String(item.storagePath).replace(/^gs:\/\/[^/]+\//, '').replace(/^\/+/, '');
+      gcsPath = `gs://${FIREBASE_BUCKET}/${clean}`;
     }
   }
-  if (!gcsPath) throw new Error("forceIngestOne: missing gcsPath / storagePath");
+  if (!gcsPath) throw new Error('forceIngestOne: missing gcsPath / storagePath');
 
   const bankId = item?.bankId || undefined;
+
+  // ✅ ส่งแค่นี้พอ (อย่าส่ง uid/docId)
   const r = await authPost(INGEST_URL, { gcsPath, bankId });
   console.log('[forceIngest]', item.localId || item.id || 'n/a', r.status, r.ok, r.data);
   return r;
 }
+
 
 // ---- exports ----
 export { autoImportNewSlips as importSlipsAuto };

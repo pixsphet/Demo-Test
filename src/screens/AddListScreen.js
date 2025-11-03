@@ -2,24 +2,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   View, Text, TouchableOpacity, TextInput, StyleSheet, Image,
-  Alert, ActivityIndicator, ScrollView, Platform,
-  Modal, Pressable
+  Alert, ActivityIndicator, ScrollView, Modal, Pressable
 } from 'react-native';
 import { useNavigation, useRoute, useFocusEffect } from '@react-navigation/native';
 import { getAuth } from '@react-native-firebase/auth';
 import {
-  getFirestore, collection, doc, addDoc, setDoc, getDoc, updateDoc, serverTimestamp
+  getFirestore, collection, doc, addDoc, getDoc, updateDoc, serverTimestamp
 } from '@react-native-firebase/firestore';
 import {
-  getStorage, ref as storageRef, getDownloadURL, uploadString
+  getStorage, ref as storageRef, getDownloadURL
 } from '@react-native-firebase/storage';
-import { launchImageLibrary } from 'react-native-image-picker';
 import { useTheme } from '../theme/ThemeProvider';
-
 import { EXPENSE_CATEGORIES, INCOME_CATEGORIES, CATEGORY_BY_ID } from '../constants/categories';
-
-// ===== OCR server URL (ตั้งค่าใน .env แล้วนำมาใส่ตรงนี้ หรือเปลี่ยนเป็น import จาก config/@env ได้) =====
-const OCR_SERVER_URL = ''; // e.g. 'https://<your-cloud-run-domain>/ocr/parse'
+import { ROUTES } from '../navigation/routes';
 
 // ===== helper วันที่ =====
 const toYMDLocal = (d = new Date()) => {
@@ -34,12 +29,10 @@ const formatDisplayDate = (ymdStr) => {
   if (!ymdStr) return 'ไม่พบวันที่';
   const [y, m, d] = ymdStr.split('-').map(Number);
   const date = new Date(y, m - 1, d);
-  
   const dayShort = ['อา', 'จ', 'อ', 'พ', 'พฤ', 'ศ', 'ส'][date.getDay()];
   const monthShort = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'][m - 1];
   const yearAD = y;
   const dayStr = String(d).padStart(2, '0');
-  
   return `${dayShort}. ${dayStr} ${monthShort} ${yearAD}`;
 };
 
@@ -58,6 +51,10 @@ export default function AddListScreen() {
 
   const db = getFirestore();
 
+  const [txnTime, setTxnTime] = useState('');
+  const [senderName, setSenderName] = useState('');
+  const [receiverName, setReceiverName] = useState('');
+
   // ===== state หลัก =====
   const [editingTxnId, setEditingTxnId] = useState(null);
   const [dateDirty, setDateDirty] = useState(false);
@@ -72,12 +69,8 @@ export default function AddListScreen() {
 
   const [saving, setSaving] = useState(false);
 
-  // สลิป + OCR
-  const [slip, setSlip] = useState(null);
-  const [uploading, setUploading] = useState(false);
-  const [ocrLoading, setOcrLoading] = useState(false);
+  // สลิป (เฉพาะ “แสดงรูปจากของเดิม”)
   const [previewOpen, setPreviewOpen] = useState(false);
-  const [thumbRatio, setThumbRatio] = useState(3 / 4);
   const [existingOcrId, setExistingOcrId] = useState(null);
   const [prefillAttachmentPath, setPrefillAttachmentPath] = useState(null);
   const [slipPreviewUrl, setSlipPreviewUrl] = useState(null);
@@ -111,8 +104,11 @@ export default function AddListScreen() {
 
     setMode(pf.mode || 'expense');
     setNote(pf.note || '');
+    setTxnTime(pf.txnTime || '');
+    setSenderName(pf.senderName || '');
+    setReceiverName(pf.receiverName || '');
     setEditingTxnId(pf.txnId ?? null);
-    setExistingOcrId(pf.ocrRecordId ?? null);
+    setExistingOcrId(pf.ocrRecordId ?? pf?.source?.recordId ?? pf?.ocr_record_id ?? null);
     setBankId(pf.bankId ?? pf?.source?.bankId ?? null);
 
     if (pf.txnDate) {
@@ -156,183 +152,59 @@ export default function AddListScreen() {
 
   // ===== โหลดรูปจาก OCR record (ถ้ามี) =====
   useEffect(() => {
-    const run = async () => {
-      try {
-        const uid = getAuth().currentUser?.uid;
-        if (!uid || !existingOcrId || slipPreviewUrl) return;
-
-        const snap = await getDoc(doc(db, 'users', uid, 'ocr_records', existingOcrId));
-        const path = snap?.data()?.image?.storagePath || snap?.data()?.storagePath;
-        if (!path) return;
-
-        const url = await getDownloadURL(storageRef(getStorage(), path));
-        setSlipPreviewUrl(url);
-      } catch (e) {
-        console.warn('load existing slip preview error:', e?.message || e);
+  const run = async () => {
+    try {
+      const uid = getAuth().currentUser?.uid;
+      if (!uid || !existingOcrId) {
+        console.log('[SLIP] Skip: uid or existingOcrId missing');
+        return;
       }
-    };
-    run();
-  }, [existingOcrId, slipPreviewUrl, db]);
+
+      console.log('[SLIP] existingOcrId =', existingOcrId);
+
+      // ✅ ถ้าเป็น GCS path เอามาใช้โดยตรง
+      if (existingOcrId?.startsWith('gs://')) {
+        console.log('[SLIP] Is GCS path, extracting storage path...');
+        const path = existingOcrId.replace('gs://appbanteukbill.firebasestorage.app/', '');
+        console.log('[SLIP] Storage path:', path);
+        
+        const url = await getDownloadURL(storageRef(getStorage(), path));
+        console.log('[SLIP] Got URL from GCS path');
+        setSlipPreviewUrl(url);
+        return;
+      }
+
+      // ถ้าไม่ใช่ GCS path ให้ลองดึงจาก ocr_records doc
+      console.log('[SLIP] Trying to fetch from ocr_records...');
+      const snap = await getDoc(doc(db, 'users', uid, 'ocr_records', existingOcrId));
+      console.log('[SLIP] snap.exists() =', snap.exists());
+      
+      if (!snap.exists()) {
+        console.warn('[SLIP] OCR record not found');
+        return;
+      }
+
+      const ocrData = snap?.data();
+      const path = ocrData?.image?.storagePath || ocrData?.storagePath;
+      console.log('[SLIP] path =', path);
+      
+      if (!path) return;
+
+      const url = await getDownloadURL(storageRef(getStorage(), path));
+      console.log('[SLIP] Got URL from ocr_records');
+      setSlipPreviewUrl(url);
+    } catch (e) {
+      console.error('[SLIP] Error:', e?.message);
+    }
+  };
+  run();
+}, [existingOcrId, db]);
 
   // ===== amount & validate =====
   const amountStr = mode === 'expense' ? amountExpense : amountIncome;
   const amountNum = useMemo(() => Number((amountStr || '').replace(/,/g, '')), [amountStr]);
   const canSave = useMemo(() => !isNaN(amountNum) && amountNum > 0 && !saving, [amountNum, saving]);
-  const saveDisabled = !canSave || (mode === 'expense' && (uploading || ocrLoading));
-
-  // ===== อัปโหลดรูปสลิป และคืนค่า { id, attachment } =====
-  const uploadSlip = async (uid, asset, ocrDocId) => {
-    const d = new Date();
-    const yyyy = d.getFullYear();
-    const mm = String(d.getMonth() + 1).padStart(2, '0');
-    const dd = String(d.getDate()).padStart(2, '0');
-    const ext = (asset.fileName?.split('.').pop() || 'jpg').toLowerCase();
-    const path = `slips/${uid}/${yyyy}/${mm}/${dd}/${ocrDocId}.${ext}`;
-    const fileRef = storageRef(getStorage(), path);
-
-    try {
-      if (asset.base64) {
-        const contentType = asset.type || (ext === 'png' ? 'image/png' : 'image/jpeg');
-        await uploadString(fileRef, asset.base64, 'base64', { contentType });
-      } else {
-        let filePath = asset.uri;
-        if (Platform.OS === 'ios' && filePath.startsWith('file://')) filePath = filePath.replace('file://', '');
-        if (typeof fileRef.putFile === 'function') {
-          await fileRef.putFile(filePath);
-        } else {
-          throw new Error('No base64 provided and putFile() is unavailable on this build.');
-        }
-      }
-      return { path };
-    } catch (err) {
-      console.warn('uploadSlip error:', err);
-      throw err;
-    }
-  };
-
-  // ===== สร้าง OCR record (return { id, attachment }) =====
-  const createOcrRecord = async (uid, asset) => {
-    const ocrDocId = doc(collection(db, 'users', uid, 'ocr_records')).id;
-    const ocrRef = doc(db, 'users', uid, 'ocr_records', ocrDocId);
-
-    const uploadRes = await uploadSlip(uid, asset, ocrDocId);
-
-    const recordData = {
-      uid,
-      source: { mode: 'manual' },
-      storagePath: uploadRes.path,
-      status: 'done',
-      image: {
-        storagePath: uploadRes.path,
-        fileName: asset.fileName || 'photo.jpg',
-        width: asset.width,
-        height: asset.height,
-        sizeBytes: asset.fileSize,
-      },
-      importedAt: serverTimestamp(),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    };
-
-    await setDoc(ocrRef, recordData);
-
-    // ทำ URL สำหรับแสดงพรีวิว
-    const url = await getDownloadURL(storageRef(getStorage(), uploadRes.path));
-    return {
-      id: ocrDocId,
-      attachment: {
-        storagePath: uploadRes.path,
-        url,
-        width: asset.width || null,
-        height: asset.height || null,
-        sizeBytes: asset.fileSize || null,
-        fileName: asset.fileName || 'photo.jpg',
-      }
-    };
-  };
-
-  // ===== เรียก OCR server เพื่อ prefill =====
-  const runOcrForAsset = async (asset) => {
-    const uid = getAuth().currentUser?.uid;
-    if (!uid) throw new Error('Not signed in');
-
-    setOcrLoading(true);
-    try {
-      // 1) อัปสลิป + สร้าง ocr_records
-      setUploading(true);
-      const { id: ocrRecordId, attachment } = await createOcrRecord(uid, asset);
-      setUploading(false);
-
-      // เก็บไว้ใช้ตอนบันทึก
-      setExistingOcrId(ocrRecordId);
-      setSlipPreviewUrl(attachment.url);
-      setSlip(asset);
-
-      // 2) ถ้าไม่ได้ตั้ง OCR_SERVER_URL ไว้ ให้จบที่แค่อัปโหลด
-      if (!OCR_SERVER_URL) {
-        console.log('OCR_SERVER_URL not set. Skip server OCR.');
-        return;
-      }
-
-      // 3) เรียก OCR server
-      let headers = { 'Content-Type': 'application/json' };
-      const token = await getAuth().currentUser?.getIdToken?.();
-      if (token) headers['Authorization'] = `Bearer ${token}`;
-
-      const res = await fetch(OCR_SERVER_URL, {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          uid,
-          recordId: ocrRecordId,
-          storagePath: attachment.storagePath,
-        }),
-      });
-
-      const json = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(json?.error || `HTTP ${res.status}`);
-
-      // 4) เติมจำนวน/วันที่ (ผู้ใช้ยังแก้ได้)
-      const amt = Number(json?.parsed?.amount);
-      if (!Number.isNaN(amt) && amt > 0) {
-        setMode('expense');                 // slip โอนส่วนใหญ่เป็นรายจ่าย
-        setAmountExpense(String(amt));
-      }
-      if (json?.parsed?.txnDate) {
-        setSelectedDate(json.parsed.txnDate); // 'YYYY-MM-DD'
-        setDateDirty(true);
-      }
-    } catch (e) {
-      console.warn('runOcrForAsset error:', e);
-      Alert.alert('อ่านสลิปไม่สำเร็จ', e?.message || 'ลองใหม่อีกครั้ง');
-    } finally {
-      setOcrLoading(false);
-    }
-  };
-
-  // ===== เลือกรูปสลิป =====
-  const pickSlip = async () => {
-    try {
-      const res = await launchImageLibrary({
-        mediaType: 'photo', quality: 0.9, selectionLimit: 1, includeBase64: true
-      });
-      if (res.didCancel) return;
-      if (res.errorCode) return Alert.alert('เลือกภาพไม่สำเร็จ', res.errorMessage || res.errorCode);
-      const asset = res.assets?.[0];
-      if (!asset?.uri) return Alert.alert('เลือกภาพไม่สำเร็จ', 'ไม่พบไฟล์ภาพ');
-
-      if (asset.width && asset.height && asset.height !== 0) {
-        setThumbRatio(asset.width / asset.height);
-      } else {
-        setThumbRatio(3 / 4);
-      }
-
-      // ⤵️ อัปสลิป + เรียก OCR server เพื่อ prefill (และตั้ง existingOcrId)
-      await runOcrForAsset(asset);
-    } catch (e) {
-      Alert.alert('เกิดข้อผิดพลาด', String(e?.message || e));
-    }
-  };
+  const saveDisabled = !canSave; // ❌ ไม่ผูกกับการอัปโหลด/OCR แล้ว
 
   // ===== เซฟรายการ =====
   const onSave = async () => {
@@ -353,31 +225,18 @@ export default function AddListScreen() {
       }
       const catMeta = CATEGORY_BY_ID[categoryId];
 
-      // ถ้ายังไม่มี OCR record (เช่น ผู้ใช้ไม่ได้เลือกสลิป) และโหมดเป็นรายจ่าย → ไม่ต้องสร้างซ้ำถ้ามีแล้ว
-      let newOcrRecordId = null;
-      if (slip?.uri && mode === 'expense' && !existingOcrId) {
-        try {
-          setUploading(true);
-          const res = await createOcrRecord(uid, slip);
-          newOcrRecordId = res.id;
-        } finally {
-          setUploading(false);
-        }
-      }
-
       if (editingTxnId) {
         const updates = {
           type: mode,
           amount: finalAmount,
           note,
           bankId: finalBankId,
-          category_id: categoryId,                 // ✅ save category
+          category_id: categoryId,
           category_name: catMeta?.name_th || '',
           updatedAt: serverTimestamp(),
         };
         if (dateDirty && selectedDate) updates.txnDate = selectedDate;
-        const sourceRecordId = newOcrRecordId || existingOcrId;
-        if (sourceRecordId) updates.source = { recordId: sourceRecordId };
+        if (existingOcrId) updates.source = { recordId: existingOcrId };
 
         await updateDoc(doc(db, 'users', uid, 'transaction_records', editingTxnId), updates);
         Alert.alert('สำเร็จ', 'อัปเดตรายการแล้ว');
@@ -390,9 +249,9 @@ export default function AddListScreen() {
           note,
           txnDate: txnDateToSave,
           bankId: finalBankId,
-          category_id: categoryId,                 // ✅ save category
+          category_id: categoryId,
           category_name: catMeta?.name_th || '',
-          source: (newOcrRecordId || existingOcrId) ? { recordId: newOcrRecordId || existingOcrId } : null,
+          source: existingOcrId ? { recordId: existingOcrId } : null,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
         };
@@ -474,23 +333,15 @@ export default function AddListScreen() {
                       returnKeyType="done"
                     />
                   </View>
-
-                  <TouchableOpacity style={s.slipButton} onPress={pickSlip} activeOpacity={0.8} disabled={uploading || ocrLoading}>
-                    <Image source={require('../../assets/icons/camera.png')} style={s.slipIcon} />
-                    <Text style={s.slipText}>
-                      {(slip?.uri || slipPreviewUrl) ? 'เปลี่ยนรูปสลิป' : 'เพิ่มรูปสลิป'}
-                    </Text>
-                  </TouchableOpacity>
                 </View>
 
-                {(slip?.uri || slipPreviewUrl) && (
+                {!!slipPreviewUrl && (
                   <TouchableOpacity style={s.thumbWrap} onPress={() => setPreviewOpen(true)} activeOpacity={0.9}>
                     <Image
-                      source={{ uri: slip?.uri || slipPreviewUrl }}
-                      style={[s.thumbImage, { aspectRatio: thumbRatio || 3 / 4 }]}
+                      source={{ uri: slipPreviewUrl }}
+                      style={[s.thumbImage, { aspectRatio: 3 / 4 }]}
                     />
                     <View style={s.thumbHint}><Text style={s.thumbHintText}>แตะเพื่อขยาย</Text></View>
-                    {(uploading || ocrLoading) && <ActivityIndicator style={{ marginTop: 8 }} color={colors.textDim} />}
                   </TouchableOpacity>
                 )}
 
@@ -596,8 +447,8 @@ export default function AddListScreen() {
         <View style={s.modalRoot}>
           <Pressable style={s.modalBackdrop} onPress={() => setPreviewOpen(false)} />
           <View style={s.modalContent}>
-            {!!(slip?.uri || slipPreviewUrl) && (
-              <Image source={{ uri: slip?.uri || slipPreviewUrl }} style={s.modalImage} />
+            {!!slipPreviewUrl && (
+              <Image source={{ uri: slipPreviewUrl }} style={s.modalImage} />
             )}
             <TouchableOpacity style={s.modalClose} onPress={() => setPreviewOpen(false)}>
               <Text style={s.modalCloseText}>✕</Text>
@@ -662,10 +513,6 @@ function makeStyles(colors, isDark) {
     noteWrap: { alignSelf: 'center', backgroundColor: colors.inputBg, borderRadius: 25, paddingHorizontal: 15, marginTop: 25, elevation: 5, width: 350, height: 40 },
     noteInput: { fontSize: 14, width: 190, height: 41, color: colors.text },
 
-    slipIcon: { width: 24, height: 24, marginLeft: 5, resizeMode: 'contain' },
-    slipButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.inputBg, borderRadius: 24, paddingHorizontal: 14, width: 130, height: 40, shadowColor: colors.shadow, shadowOpacity: 0.12, shadowRadius: 16, elevation: 5, marginLeft: 10 },
-    slipText: { fontSize: 14, color: colors.textDim },
-
     // 🔽 กริดหมวดหมู่ (แนวตั้ง 3 คอลัมน์)
     catGrid: {
       marginTop: 14,
@@ -713,5 +560,26 @@ function makeStyles(colors, isDark) {
     modalImage: { width: '100%', height: undefined, aspectRatio: 3 / 4, resizeMode: 'contain', borderRadius: 14, backgroundColor: isDark ? '#1E1E22' : '#111' },
     modalClose: { position: 'absolute', top: -8, right: -8, backgroundColor: isDark ? 'rgba(255,255,255,0.8)' : 'rgba(255,255,255,0.9)', width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', elevation: 6 },
     modalCloseText: { fontSize: 18, fontWeight: '700', color: '#333' },
+    infoRow: {
+  flexDirection: 'row',
+  justifyContent: 'space-between',
+  paddingHorizontal: 16,
+  paddingVertical: 8,
+  backgroundColor: colors.inputBg,
+  marginHorizontal: 16,
+  marginTop: 10,
+  borderRadius: 12,
+  alignItems: 'center',
+},
+infoLabel: {
+  fontSize: 13,
+  fontWeight: '600',
+  color: colors.textDim,
+},
+infoValue: {
+  fontSize: 13,
+  color: colors.text,
+  fontWeight: '500',
+},
   });
 }

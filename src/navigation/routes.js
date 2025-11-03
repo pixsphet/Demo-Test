@@ -1,3 +1,5 @@
+import EmailAuthScreen from "../screens/EmailAuthScreen";
+
 // src/navigation/routes.js
 export const ROUTES = {
   Phone: 'PhoneScreen',
@@ -11,4 +13,5 @@ export const ROUTES = {
   Profile: 'ProfileScreen',
   SelectCalendar: 'SelectCalendarScreen',
   EditProfile: 'EditProfileScreen',
+  EmailAuth: 'EmailAuthScreen',
 };

@@ -2,9 +2,28 @@
 import { getAuth } from '@react-native-firebase/auth';
 import {
   getFirestore,
-  doc, collection, addDoc, setDoc, getDoc, updateDoc,
+  doc, collection, getDoc, updateDoc,
   Timestamp, serverTimestamp,
+  runTransaction,
 } from '@react-native-firebase/firestore';
+import CryptoJS from 'crypto-js';
+
+/** helper: Date -> 'YYYY-MM-DD' */
+function toYMD(d) {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** สร้างคีย์กันซ้ำจาก uid|date|amount_cents|bankId|note|recId (เสถียรกว่าเดิม) */
+function buildTxnKey({ uid, txnDateISO, amount, bankId, note, recId }) {
+  const ymd = txnDateISO || new Date().toISOString().slice(0, 10); // fallback ปลอดภัย
+  const cents = Math.round(Math.abs(Number(amount || 0)) * 100);
+  const bank = String(bankId || '').trim().toLowerCase();
+  const base = [uid, ymd, cents, bank, String(note || '').trim().toLowerCase(), recId || ''].join('|');
+  return CryptoJS.SHA256(base).toString(CryptoJS.enc.Hex);
+}
 
 /**
  * ใช้ทดสอบตอนยังไม่ต่อ OCR จริง:
@@ -20,11 +39,10 @@ export async function simulateOcr(recordId, data) {
   const recRef = doc(db, 'users', uid, 'ocr_records', recordId);
   const extCol = collection(db, 'users', uid, 'ocr_extracted_data');
 
-  // txnAt: ให้สิทธิ์ส่ง ISO มาตรง ๆ หรือประกอบเองข้างนอก
   const txnAt =
     data?.txnISO ? Timestamp.fromDate(new Date(String(data.txnISO))) : serverTimestamp();
 
-  const extRef = await addDoc(extCol, {
+  const extRef = await (await import('@react-native-firebase/firestore')).addDoc(extCol, {
     ownerUid: uid,
     ocrRecordRef: recRef,
     rawText: null,
@@ -51,10 +69,12 @@ export async function simulateOcr(recordId, data) {
 }
 
 /**
- * โพสต์ธุรกรรมจริงจาก extracted → transaction_records
+ * โพสต์ธุรกรรมจริงจาก extracted → transaction_records (idempotent)
+ * - กัน “โพสต์ซ้ำ” ด้วย txn_index/{txnKey} + Firestore transaction
  * - บังคับ note: '' (ให้ผู้ใช้ไปกรอกเองทีหลัง)
- * - ใช้ txnAt เป็นวัน-เวลาโอนจริง (fallback เป็น serverTimestamp)
- * - amount: ถ้าไม่ได้ระบุชนิด จะตีความเป็น “รายจ่าย” → บันทึกติดลบ
+ * - amount: ไม่กำหนดชนิด → ถือเป็นรายจ่าย (ติดลบ)
+ * - ติดธง isBankTxn + tag 'bank_slip' สำหรับหน้า Home
+ * - บันทึก txnDate: 'YYYY-MM-DD' ใช้งานง่าย
  */
 export async function postTransactionFromExtract(extractId) {
   const uid = getAuth().currentUser?.uid;
@@ -67,66 +87,114 @@ export async function postTransactionFromExtract(extractId) {
   const ext = extSnap.data();
   if (!ext) throw new Error('extract not found');
 
-  const txCol = collection(db, 'users', uid, 'transaction_records');
-
-  // ------- สร้างค่าที่ต้องการบันทึก -------
   const rawAmount = Number(ext.amount || 0);
-
-  // ถ้าไม่ได้กำหนดชนิด ให้ถือเป็นรายจ่าย (ติดลบ)
-  // ถ้ามี ext.type === 'income' ก็เก็บบวกได้
   const isIncome = String(ext?.type || '').toLowerCase() === 'income';
   const amount = isIncome ? Math.abs(rawAmount) : -Math.abs(rawAmount);
 
   const txnAt = ext?.txnAt || serverTimestamp(); // Firestore Timestamp หรือ server time
   const bankId = ext?.bankId || null;
+  const bankIdNorm = bankId ? String(bankId).toLowerCase() : null;
   const fee = Number(ext?.fee || 0);
 
-  // ดึง id ของ ocr_record (รองรับทั้งเป็น DocumentReference หรือเก็บไว้เป็น recordRefId)
+  // วันที่โอน (ให้เสถียร): ใช้ txnDateOriginal ถ้ามี, ถ้าไม่มีให้ derive จาก txnAt
+  const txnDateISO =
+    ext?.txnDateOriginal
+      ? String(ext.txnDateOriginal)
+      : (ext?.txnAt?.toDate ? toYMD(ext.txnAt.toDate()) : null);
+
+  // อ้างอิง ocr_record
   const recId =
     (ext.ocrRecordRef && typeof ext.ocrRecordRef.id === 'string')
       ? ext.ocrRecordRef.id
       : (ext.recordRefId || null);
 
-  // ------- เขียนลง transaction_records -------
-  const txRef = await addDoc(txCol, {
-    ownerUid: uid,
+  // === Idempotent save ด้วย transaction ===
+  const txCol = collection(db, 'users', uid, 'transaction_records');
+  const idxCol = collection(db, 'users', uid, 'txn_index');
 
-    // ชนิดรายการตาม amount
-    type: amount < 0 ? 'expense' : 'income',
-
+  const txnKey = buildTxnKey({
+    uid,
+    txnDateISO,
     amount,
-    txnAt,                    // ✅ วัน-เวลาโอนจริง
-    createdAt: serverTimestamp(),
-
-    // บังคับว่างตาม requirement
-    note: '',                // ✅ ผู้ใช้จะมาแก้ทีหลัง
-
-    // ข้อมูลเสริม (แล้วแต่คุณจะใช้โชว์)
-    bankId,
-    fee,
-    currency: 'THB',
-
-    needsCategory: true,
-    tags: Array.from(new Set(['ocr', 'uncategorized', ...(ext?.tags || [])])),
-
-    source: {
-      mode: 'ocr',
-      recordId: recId || null,
-      extractId,             // อ้างอิงกลับไปที่ extracted
-    },
+    bankId: bankIdNorm,
+    note: '', // โพสต์จาก OCR บังคับว่าง
+    recId,    // เพิ่ม recId เพื่อลดโอกาสชนโดยบังเอิญ
   });
 
-  // อัปเดตสถานะของ ocr_record ว่าโพสต์แล้ว (ถ้ารู้ recId)
+  // เตรียม doc ref สำหรับสร้างใน transaction (ต้องกำหนด id ก่อน)
+  const txRef = doc(txCol); // auto-id
+
+  const resultId = await runTransaction(db, async (tx) => {
+    const idxRef = doc(idxCol, txnKey);
+    const idxSnap = await tx.get(idxRef);
+
+    if (idxSnap.exists()) {
+      // เคยสร้างไปแล้ว → คืน txId เดิม (กันซ้ำ)
+      const prev = idxSnap.data();
+      return prev?.txId || 'DUPLICATE';
+    }
+
+    // สร้าง tx document ภายใน transaction
+    tx.set(txRef, {
+      ownerUid: uid,
+      type: amount < 0 ? 'expense' : 'income',
+      amount,
+      txnAt,                                // Firestore Timestamp
+      txnDate: txnDateISO || null,          // ✅ ใช้ query/group ง่าย
+      createdAt: serverTimestamp(),
+      note: '',                             // ผู้ใช้จะมาแก้ทีหลัง
+      bankId: bankIdNorm,
+      fee,
+      currency: 'THB',
+      needsCategory: true,
+      // ✅ ติด tag ว่าเป็นสลิปธนาคาร + คง tag เดิม
+      tags: Array.from(new Set(['ocr', 'bank_slip', 'uncategorized', ...(ext?.tags || [])])),
+      // ✅ ธงให้หน้า Home กรองได้ทันที
+      isBankTxn: true,
+      source: {
+        mode: 'ocr',
+        recordId: recId || null,
+        extractId,
+      },
+      txnKey,
+    });
+
+    // สร้าง index กันซ้ำชี้ไปที่ txRef
+    tx.set(idxRef, {
+      createdAt: serverTimestamp(),
+      extractId,
+      ocrRecordId: recId || null,
+      txId: txRef.id,
+      txnDate: txnDateISO || null,
+      amount,
+      bankId: bankIdNorm || null,
+    });
+
+    return txRef.id;
+  });
+
+  // อัปเดตสถานะ ocr_record (เงียบ ๆ ถ้าไม่พบ)
   try {
-    if (recId) {
+    if (recId && resultId && resultId !== 'DUPLICATE') {
       await updateDoc(doc(db, 'users', uid, 'ocr_records', recId), {
         status: 'posted',
+        postedTxId: resultId,
         updatedAt: serverTimestamp(),
       });
     }
-  } catch {
-    // เงียบ ๆ ถ้าไม่พบ recId
-  }
+  } catch {}
 
-  return txRef.id;
+  // ✅ อัปเดตสถานะ extracted เพื่อไม่ให้ถูกโพสต์ซ้ำจากต้นทาง
+  try {
+    if (resultId && resultId !== 'DUPLICATE') {
+      await updateDoc(extRef, {
+        status: 'posted',
+        postedTxId: resultId,
+        postedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch {}
+
+  return resultId;
 }

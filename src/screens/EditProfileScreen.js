@@ -14,6 +14,7 @@ import {
 import { useNavigation } from '@react-navigation/native';
 import { getAuth, signOut } from '@react-native-firebase/auth';
 import { getFirestore, collection, doc, getDoc, updateDoc, serverTimestamp } from '@react-native-firebase/firestore';
+import { ROUTES } from '../navigation/routes'; 
 import Icon from 'react-native-vector-icons/MaterialCommunityIcons';
 
 
@@ -51,7 +52,6 @@ const EditProfileScreen = () => {
   
   // State สำหรับข้อมูลผู้ใช้
   const [displayName, setDisplayName] = useState('กำลังโหลด...');
-  const [phoneNumber, setPhoneNumber] = useState('กำลังโหลด...');
   const [birthDate, setBirthDate] = useState('กำลังโหลด...');
   const [loading, setLoading] = useState(true);
 
@@ -85,10 +85,6 @@ const EditProfileScreen = () => {
           const name = userData?.display_name || userData?.first_name || 'ไม่มีข้อมูล';
           setDisplayName(name);
           
-          // ดึงเบอร์โทร
-          const phone = userData?.phone_number || user.phoneNumber || 'ไม่มีข้อมูล';
-          setPhoneNumber(phone);
-          
           // ดึงวันเกิด (แปลง format)
           let dob = userData?.birth_date || 'ไม่มีข้อมูล';
           if (dob && dob !== 'ไม่มีข้อมูล') {
@@ -99,7 +95,6 @@ const EditProfileScreen = () => {
           setBirthDate(dob);
         } else {
           setDisplayName('ไม่มีข้อมูล');
-          setPhoneNumber('ไม่มีข้อมูล');
           setBirthDate('ไม่มีข้อมูล');
         }
 
@@ -181,7 +176,7 @@ const EditProfileScreen = () => {
       
       navigation.reset({
         index: 0,
-        routes: [{ name: ROUTES.Phone }],
+        routes: [{ name: ROUTES.EmailAuth }],
       });
     } catch (error) {
       console.error('logout error:', error);
@@ -224,13 +219,6 @@ const EditProfileScreen = () => {
             value={displayName}
             onPress={() => openEditModal('name', displayName)}
             isFirst={true}
-            isLast={false}
-          />
-          <ProfileRow
-            label="เบอร์โทรศัพท์"
-            value={phoneNumber}
-            onPress={() => openEditModal('phone', phoneNumber)}
-            isFirst={false}
             isLast={false}
           />
           <ProfileRow

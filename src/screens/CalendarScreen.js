@@ -8,7 +8,7 @@ import { useTheme } from "../theme/ThemeProvider";
 export default function CalendarScreen() {
   const navigation = useNavigation();
   const route = useRoute();
-  const onSelect = route?.params?.onSelect;
+  const onSelect = route?.params?.onSelect; // อาจเป็น undefined ได้
 
   const [startDate, setStartDate] = useState(null);
   const [endDate, setEndDate]     = useState(null);
@@ -26,18 +26,34 @@ export default function CalendarScreen() {
     return `${dd}/${mm}/${yyyy}`;
   };
 
-  // ✅ ส่ง string สำหรับ preset ให้ตรงกับ HomeScreen.isInSelectedPeriod
-  const pick = (key) => {
-    onSelect?.(key === "all" ? "all" : key);
-    navigation.goBack();
+  // ---- ส่งผลลัพธ์แบบ payload เดียวกันเสมอ ----
+  const sendToHome = (payload) => {
+    if (typeof onSelect === 'function') {
+      onSelect(payload);
+      navigation.goBack();
+    } else {
+      // fallback: ส่งพารามฯไปให้ Home อ่านเอง
+      navigation.navigate('HomeScreen', { selectedPeriod: payload });
+    }
+  };
+
+  const pickPreset = (key) => {
+    if (key === 'all') {
+      sendToHome({ type: 'preset', key: 'all' });
+      return;
+    }
+    const { start, end } = buildPresetRange(key);
+    sendToHome({ type: 'preset', key, start, end });
   };
 
   const applyRange = () => {
     if (!startDate || !endDate) return;
     let s = startDate, e = endDate;
-    if (e < s) { const t = s; s = e; e = t; }
-    onSelect?.({ type: "range", start: s, end: e });
-    navigation.goBack();
+    if (e < s) [s, e] = [e, s];
+    // รวมเวลาให้เต็มวัน
+    s = startOfDay(s); 
+    e = endOfDay(e);
+    sendToHome({ type: "range", start: s, end: e });
   };
 
   return (
@@ -49,12 +65,12 @@ export default function CalendarScreen() {
         <Text style={s.headText}>เลือกช่วงเวลาที่ต้องการเเสดง</Text>
       </View>
 
-      <TouchableOpacity style={s.menu} onPress={() => pick("all")}><Text style={s.menuText}>All</Text></TouchableOpacity>
-      <TouchableOpacity style={s.menu} onPress={() => pick("today")}><Text style={s.menuText}>Today</Text></TouchableOpacity>
-      <TouchableOpacity style={s.menu} onPress={() => pick("yesterday")}><Text style={s.menuText}>Yesterday</Text></TouchableOpacity>
-      <TouchableOpacity style={s.menu} onPress={() => pick("thisWeek")}><Text style={s.menuText}>This Week</Text></TouchableOpacity>
-      <TouchableOpacity style={s.menu} onPress={() => pick("lastWeek")}><Text style={s.menuText}>Last Week</Text></TouchableOpacity>
-      <TouchableOpacity style={s.menu} onPress={() => pick("lastMonth")}><Text style={s.menuText}>Last Month</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("all")}><Text style={s.menuText}>All</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("today")}><Text style={s.menuText}>Today</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("yesterday")}><Text style={s.menuText}>Yesterday</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("thisWeek")}><Text style={s.menuText}>This Week</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("lastWeek")}><Text style={s.menuText}>Last Week</Text></TouchableOpacity>
+      <TouchableOpacity style={s.menu} onPress={() => pickPreset("lastMonth")}><Text style={s.menuText}>Last Month</Text></TouchableOpacity>
 
       <Text style={s.text}>เลือกวันที่ด้วยตัวเอง</Text>
 
@@ -125,15 +141,21 @@ function buildPresetRange(key) {
   const todayS = startOfDay(now), todayE = endOfDay(now);
   switch (key) {
     case "today":     return { start: todayS, end: todayE };
-    case "yesterday": { const y = new Date(todayS); y.setDate(y.getDate()-1); return { start: startOfDay(y), end: endOfDay(y) }; }
+    case "yesterday": {
+      const y = new Date(todayS); y.setDate(y.getDate()-1);
+      return { start: startOfDay(y), end: endOfDay(y) };
+    }
     case "thisWeek":  return { start: mondayOfWeek(now), end: todayE };
-    case "lastWeek":  { const w = new Date(now); w.setDate(now.getDate()-7); return { start: mondayOfWeek(w), end: sundayOfWeek(w) }; }
+    case "lastWeek":  {
+      const w = new Date(now); w.setDate(now.getDate()-7);
+      return { start: mondayOfWeek(w), end: sundayOfWeek(w) };
+    }
     case "lastMonth": return { start: firstDayOfPrevMonth(now), end: lastDayOfPrevMonth(now) };
     default:          return { start: todayS, end: todayE };
   }
 }
 
-/* ---------- styles (theme-aware) ---------- */
+/* ---------- styles ---------- */
 function makeStyles(colors, isDark) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: colors.card },

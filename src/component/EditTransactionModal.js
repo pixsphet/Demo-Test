@@ -7,10 +7,8 @@ import {
   StyleSheet,
   Image,
   Platform,
-  ActivityIndicator
 } from 'react-native';
 
-// ไอคอนรายรับ/รายจ่าย (ใช้ไฟล์เดียวกับที่หน้าอื่นใช้)
 const IncomeIcon  = require('../../assets/icons/Income.png');
 const ExpenseIcon = require('../../assets/icons/Expenses.png');
 
@@ -33,7 +31,7 @@ export default function EditTransactionModal({
   return (
     <View style={styles.overlay}>
       <View style={styles.card}>
-        {/* Header */}
+        {/* ===== Header Row ===== */}
         <View style={styles.headerRow}>
           {/* ปิด */}
           <TouchableOpacity
@@ -55,13 +53,16 @@ export default function EditTransactionModal({
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
             disabled={deleting}
           >
-              <Image source={require('../../assets/icons/bin.png')} style={styles.headerIcon} />
+            <Image source={require('../../assets/icons/bin.png')} style={styles.headerIcon} />
           </TouchableOpacity>
 
-          {/* แก้ไข (ให้หน้าพ่อ navigate ไป AddList) */}
+          {/* แก้ไข */}
           <TouchableOpacity
             style={[styles.circleBtn, { marginLeft: 8 }]}
-            onPress={() => onEdit?.(item)}
+            onPress={() => {
+              console.log('[EditModal] onEdit called with item:', item);
+              onEdit?.(item);
+            }}
             activeOpacity={0.9}
             hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
           >
@@ -69,37 +70,39 @@ export default function EditTransactionModal({
           </TouchableOpacity>
         </View>
 
-        {/* เนื้อหาหลัก */}
-          <View style={styles.darkPanel}>
-            <View style={styles.panelRow}>
-              {/* ซ้าย: ไอคอน + ชื่อธนาคารใต้ไอคอน */}
-              <View style={styles.leftCol}>
-                <View style={styles.iconCard}>
-                  <Image
-                    source={isIncome ? IncomeIcon : ExpenseIcon}
-                    style={styles.typeIcon}
-                  />
-                </View>
-                <Text style={styles.bankBelow} numberOfLines={1}>
-                  {bankName || '—'}
-                </Text>
+        {/* ===== Main Content Panel ===== */}
+        <View style={styles.darkPanel}>
+          {/* แถว 1: ไอคอน + ชื่อประเภท + จำนวนเงิน */}
+          <View style={styles.panelRow}>
+            <View style={styles.leftCol}>
+              <View style={styles.iconCard}>
+                <Image
+                  source={isIncome ? IncomeIcon : ExpenseIcon}
+                  style={styles.typeIcon}
+                />
               </View>
-              <View style={styles.rightCol}>
-              <View style={styles.titleRow}>
-                <Text style={styles.typeTitle}>
-                  {isIncome ? 'รายรับ' : 'รายจ่าย'}
-                </Text>
-                <Text
-                  style={[styles.amountText,{ color: isIncome ? '#43A047' : '#E53935' },]}
-                  numberOfLines={1}
-                >
-                  {isIncome ? '+ ' : '- '}
-                  {formatMoney(amt)} บาท
-                </Text>
-              </View>
+              <Text style={styles.bankBelow} numberOfLines={1}>
+                {bankName || '—'}
+              </Text>
             </View>
+
+            <View style={styles.rightCol}>
+              <Text style={styles.typeTitle}>
+                {isIncome ? 'รายรับ' : 'รายจ่าย'}
+              </Text>
+              <Text
+                style={[
+                  styles.amountText,
+                  { color: isIncome ? '#43A047' : '#E53935' },
+                ]}
+                numberOfLines={1}
+              >
+                {isIncome ? '+ ' : '- '}
+                {formatMoney(amt)} บาท
+              </Text>
             </View>
           </View>
+        </View>
       </View>
     </View>
   );
@@ -115,7 +118,7 @@ const styles = StyleSheet.create({
     zIndex: 999,
   },
   card: {
-    width: '70%',          // ⬅️ ปรับขนาดกล่องได้ที่นี่ (กว้าง)
+    width: '70%',
     backgroundColor: '#FFFFFF',
     borderRadius: 16,
     padding: 12,
@@ -123,7 +126,7 @@ const styles = StyleSheet.create({
       ios: { shadowColor: '#000', shadowOpacity: 0.2, shadowRadius: 10 },
       android: { elevation: 8 },
     }),
-    minHeight: 190,        // ⬅️ สูงขั้นต่ำ
+    minHeight: 190,
   },
   headerRow: {
     flexDirection: 'row',
@@ -143,14 +146,14 @@ const styles = StyleSheet.create({
     color: '#333',
     fontWeight: '600',
   },
-  headerIcon: { 
-    width: 20, 
-    height: 20, 
-    tintColor: '#333', 
-    resizeMode: 'contain' 
+  headerIcon: {
+    width: 20,
+    height: 20,
+    tintColor: '#333',
+    resizeMode: 'contain',
   },
 
-  // ===== Styles: วางแทนของเดิมที่เกี่ยวข้อง =====
+  // ===== Dark Panel Styles =====
   darkPanel: {
     backgroundColor: '#3A5255',
     borderRadius: 14,
@@ -161,6 +164,7 @@ const styles = StyleSheet.create({
   panelRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    marginBottom: 12,
   },
   leftCol: {
     width: 64,
@@ -186,49 +190,57 @@ const styles = StyleSheet.create({
     width: 28,
     height: 28,
     resizeMode: 'contain',
-  },  
+  },
   bankBelow: {
     color: '#E6EEF0',
     fontSize: 12,
     textAlign: 'center',
     width: '100%',
-    right: 5,
     marginTop: 10,
   },
-  rightCol: { 
+
+  rightCol: {
     flex: 1,
     marginTop: 20,
-  },
-  titleRow: {
-    flexDirection: 'column',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: 8,
-    marginBottom: 4,
-  },
-
-  panelContent: {
-    flex: 1,
   },
 
   typeTitle: {
     color: '#FFFFFF',
     fontWeight: '700',
     fontSize: 14,
-    right: 60,
+    textAlign: 'center',
   },
 
   amountText: {
     fontWeight: '800',
     fontSize: 14,
-    textAlign: 'right',
-    maxWidth: '55%',
-    marginTop: 12,
-    marginRight: 60,
-  },
-  noteInPanel: {
-    color: '#D0D8DC',
-    fontSize: 12,
+    textAlign: 'center',
+    marginTop: 8,
   },
 
+  // ✅ Styles สำหรับแสดง txnTime, senderName, receiverName
+  infoRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 8,
+    paddingHorizontal: 10,
+    marginBottom: 6,
+    backgroundColor: 'rgba(255,255,255,0.08)',
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  infoLabel: {
+    color: '#D0D8DC',
+    fontSize: 12,
+    fontWeight: '600',
+    minWidth: 50,
+  },
+  infoValue: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '500',
+    flex: 1,
+    textAlign: 'right',
+    marginLeft: 8,
+  },
 });

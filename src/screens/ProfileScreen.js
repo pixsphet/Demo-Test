@@ -21,6 +21,8 @@ import {
   getReminderEnabled,
   getReminderTime,
 } from "../utils/reminder";
+import { getAuth } from '@react-native-firebase/auth';
+import { getFirestore, collection, doc, setDoc, getDocs } from '@react-native-firebase/firestore';
 
 function Segmented3({ value, onChange }) {
   const options = ["week", "month"];
@@ -46,6 +48,7 @@ function Segmented3({ value, onChange }) {
 }
 
 export default function ProfileScreen() {
+  const [uid, setUid] = useState(null);
   const navigation = useNavigation();
   const insets = useSafeAreaInsets();
   const [navH, setNavH] = useState(0);
@@ -59,6 +62,53 @@ export default function ProfileScreen() {
   const [time, setTime] = useState({ hour: 21, minute: 0 });
   const [showPicker, setShowPicker] = useState(false);
   const pad = (n) => String(n).padStart(2, "0");
+
+  useEffect(() => {
+    const unsub = getAuth().onAuthStateChanged(u => setUid(u?.uid ?? null));
+    return unsub;
+  }, []);
+
+
+  useEffect(() => {
+    if (!uid) return;
+    
+    // ✅ โหลด date_filter_preference จาก Firestore
+    (async () => {
+      try {
+        const userDocSnap = await getDocs(collection(db, 'users'));
+        const userDoc = userDocSnap.docs.find(d => d.id === uid);
+        if (userDoc?.exists()) {
+          const pref = userDoc.data()?.date_filter_preference;
+          if (pref && ['week', 'month'].includes(pref)) {
+            setPeriod(pref);
+            console.log('✅ ProfileScreen loaded date_filter_preference:', pref);
+          }
+        }
+      } catch (e) {
+        console.warn('⚠️ ProfileScreen load error:', e.message);
+      }
+    })();
+  }, [uid]);
+
+  // เพิ่มใน useEffect หลัง setUid:
+  useEffect(() => {
+    if (!uid) return;
+    (async () => {
+      try {
+        const userDocSnap = await getDocs(collection(db, 'users'));
+        const userDoc = userDocSnap.docs.find(d => d.id === uid);
+        if (userDoc?.exists()) {
+          const pref = userDoc.data()?.date_filter_preference;
+          if (pref && ['week', 'month'].includes(pref)) {
+            setPeriod(pref);
+            console.log('✅ ProfileScreen loaded:', pref);
+          }
+        }
+      } catch (e) {
+        console.warn('⚠️ Load error:', e.message);
+      }
+    })();
+  }, [uid]);
 
   useEffect(() => {
     (async () => {
@@ -76,6 +126,22 @@ export default function ProfileScreen() {
   // THEME
   const { isDark, colors, darkEnabled, setDarkEnabled } = useTheme();
   const t = useMemo(() => makeStyles(colors, isDark), [colors, isDark]);
+
+  const handlePeriodChange = async (val) => {
+    setPeriod(val);
+    if (uid) {
+      try {
+        await setDoc(
+          doc(getFirestore(), 'users', uid),
+          { date_filter_preference: val },
+          { merge: true }
+        );
+        console.log('✅ Saved date_filter_preference:', val);
+      } catch (e) {
+        console.warn('⚠️ Save period error:', e.message);
+      }
+    }
+  };
 
   // เลือกเวลาแล้วตั้งแจ้งเตือน (ถ้าเปิดอยู่)
   const onPicked = async (date) => {
@@ -118,7 +184,7 @@ export default function ProfileScreen() {
           <View style={t.menuItemRow}>
             <Text style={[t.menuText, t.rowLabel]}>ตั้งค่าเริ่มต้นปฏิทิน</Text>
             <View style={t.rowRight}>
-              <Segmented3 value={period} onChange={setPeriod} />
+              <Segmented3 value={period} onChange={handlePeriodChange} />
             </View>
           </View>
 
